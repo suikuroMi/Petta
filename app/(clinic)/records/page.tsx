@@ -6,12 +6,12 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/hooks/use-auth';
 import { formatAge, formatDateDisplay, getSpeciesEmoji } from '@/lib/format';
-import type { HealthRecord, Pet } from '@/types';
+import type { HealthRecord, Pet, SharedChatSummary } from '@/types';
 import { AppendRecordModal } from '@/components/append-record-modal';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { Search, Plus, ShieldCheck, Pill, FileText, AlertTriangle } from 'lucide-react';
+import { Search, Plus, ShieldCheck, Pill, FileText, AlertTriangle, Forward } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 function ClinicalRecordsContent() {
@@ -49,6 +49,18 @@ function ClinicalRecordsContent() {
       (await api.get<HealthRecord[]>(`/pets/${activePetId}/records`)).data,
     enabled: !!activePetId,
   });
+
+  const { data: petSharedSummariesData } = useQuery<{ summaries: SharedChatSummary[] }>({
+    queryKey: ['clinic-shared-summaries', activePetId],
+    queryFn: async () =>
+      (
+        await api.get<{ summaries: SharedChatSummary[] }>('/clinic/shared-summaries', {
+          params: { pet_id: activePetId },
+        })
+      ).data,
+    enabled: !!activePetId,
+  });
+  const petSharedSummaries = petSharedSummariesData?.summaries ?? [];
 
   const isVet = user?.role === 'vet';
 
@@ -166,6 +178,33 @@ function ClinicalRecordsContent() {
                     <strong>Allergy Warning:</strong> {pet.allergies}
                   </span>
                 </div>
+              )}
+
+              {petSharedSummaries.length > 0 && (
+                <Card className="border-sky-200 bg-sky-50/50">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-xs font-bold text-sky-900 flex items-center gap-1.5">
+                      <Forward className="h-3.5 w-3.5 text-sky-600" />
+                      Owner-Forwarded Care Chat Summaries ({petSharedSummaries.length})
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-2">
+                    {petSharedSummaries.map((s) => (
+                      <div
+                        key={s.summary_id}
+                        className="p-2.5 bg-white border border-sky-200 rounded-lg text-xs text-slate-700 space-y-1"
+                      >
+                        <div className="flex items-center justify-between text-[10px] text-slate-400">
+                          <span>
+                            {s.appt_id ? `Linked to Appointment #${s.appt_id}` : 'Standalone Share'}
+                          </span>
+                          <span>{formatDateDisplay(s.created_at)}</span>
+                        </div>
+                        <p className="leading-relaxed">{s.summary_text}</p>
+                      </div>
+                    ))}
+                  </CardContent>
+                </Card>
               )}
 
               <Card>

@@ -523,3 +523,18 @@ export interface DisambiguationPetOption {
   species: string;
   breed: string;
 }
+
+export interface SharedChatSummary {
+  summary_id: number;
+  session_id?: string | null;
+  owner_id: number;
+  owner_name?: string;
+  pet_id: number;
+  pet_name?: string;
+  pet_species?: string;
+  clinic_id?: number | null;
+  clinic_name?: string | null;
+  appt_id?: number | null;
+  summary_text: string;
+  created_at: string;
+}
