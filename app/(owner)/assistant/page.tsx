@@ -6,6 +6,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, getApiErrorMessage } from '@/lib/api';
 import { formatAge, getSpeciesEmoji } from '@/lib/format';
 import type {
+  Appointment,
   AssistantBookingDraft,
   AssistantSessionLogEntry,
   AssistantSessionRecord,
@@ -17,6 +18,7 @@ import type {
 } from '@/types';
 import { AssistantBookingCard } from '@/components/assistant-booking-card';
 import { ClinicalContextInspector } from '@/components/clinical-context-inspector';
+import { ForwardChatModal } from '@/components/forward-chat-modal';
 import { GovernorDecisionCard } from '@/components/governor-decision-card';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -32,6 +34,7 @@ import {
 import {
   AlertTriangle,
   Bot,
+  Forward,
   History,
   RotateCcw,
   Send,
@@ -81,6 +84,11 @@ export default function CareAssistantPage() {
   const [input, setInput] = useState('');
   const [activeSession, setActiveSession] = useState<AssistantSessionRecord | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [forwardOpen, setForwardOpen] = useState(false);
+  const [forwardPreview, setForwardPreview] = useState<{
+    summary_text: string;
+    upcoming_appointments: Appointment[];
+  } | null>(null);
   const msgSeqRef = useRef(0);
   const [messages, setMessages] = useState<ChatMessage[]>([INTRO_MESSAGE]);
 
@@ -313,6 +321,38 @@ export default function CareAssistantPage() {
     },
   });
 
+  const forwardPreviewMutation = useMutation({
+    mutationFn: async () => {
+      if (!activePet) throw new Error('Select a pet first');
+      const userAndAssistant = messages
+        .filter((m) => m.id !== 'intro')
+        .map((m) => ({
+          role: m.sender === 'user' ? 'user' : 'assistant',
+          content: m.text,
+        }));
+      const res = await api.post<{
+        pet_id: number;
+        pet_name: string;
+        summary_text: string;
+        upcoming_appointments: Appointment[];
+      }>('/assistant/forward/preview', {
+        pet_id: activePet.pet_id,
+        messages: userAndAssistant,
+      });
+      return res.data;
+    },
+    onSuccess: (data) => {
+      setForwardPreview({
+        summary_text: data.summary_text,
+        upcoming_appointments: data.upcoming_appointments,
+      });
+      setForwardOpen(true);
+    },
+    onError: (err) => {
+      setSessionNotice(getApiErrorMessage(err, 'Could not prepare chat summary to forward.'));
+    },
+  });
+
   const handleSend = (promptText?: string, overridePetId?: number | null) => {
     const query = (promptText ?? input).trim();
     if (!query || chatMutation.isPending) return;
@@ -391,6 +431,19 @@ export default function CareAssistantPage() {
           {sessionNotice && <span className="text-emerald-700 font-medium">{sessionNotice}</span>}
         </div>
         <div className="flex items-center gap-1.5">
+          {activePet && messages.some((m) => m.sender === 'user') && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 text-[11px] bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50"
+              disabled={forwardPreviewMutation.isPending || chatMutation.isPending}
+              onClick={() => forwardPreviewMutation.mutate()}
+            >
+              <Forward className="h-3 w-3 mr-1" />
+              {forwardPreviewMutation.isPending ? 'Summarizing...' : 'Forward Chat'}
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"
@@ -584,6 +637,26 @@ export default function CareAssistantPage() {
           </form>
         </CardContent>
       </Card>
+
+      {forwardPreview && (
+        <ForwardChatModal
+          key={`${activePet?.pet_id ?? 'none'}-${forwardPreview.summary_text.slice(0, 24)}`}
+          open={forwardOpen}
+          onOpenChange={setForwardOpen}
+          pet={activePet}
+          clinics={clinics}
+          sessionId={activeSession?.sessionId ?? null}
+          initialSummary={forwardPreview.summary_text}
+          upcomingAppointments={forwardPreview.upcoming_appointments}
+          onShared={(shared) => {
+            setSessionNotice(
+              shared.appt_id
+                ? `Shared approved chat summary with veterinarian (attached to Appointment #${shared.appt_id}).`
+                : `Shared approved chat summary for ${activePet?.name || 'patient'} with clinic.`
+            );
+          }}
+        />
+      )}
     </div>
   );
 }

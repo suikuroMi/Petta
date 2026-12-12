@@ -12,6 +12,7 @@ import type {
   AppointmentStatus,
   ClinicSlotAvailability,
   Pet,
+  SharedChatSummary,
 } from '@/types';
 import { AppointmentStatusBadge } from '@/components/status-badge';
 import { AppendRecordModal } from '@/components/append-record-modal';
@@ -32,7 +33,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { AlertCircle, Plus, CalendarPlus, Search, ClipboardList, Sparkles } from 'lucide-react';
+import { AlertCircle, Plus, CalendarPlus, Search, ClipboardList, Sparkles, Forward } from 'lucide-react';
 
 interface ClinicQueuePayload {
   appointments: Appointment[];
@@ -99,6 +100,12 @@ export default function ClinicDashboard() {
     queryKey: ['clinic-all-pets'],
     queryFn: async () => (await api.get<Pet[]>('/pets')).data,
   });
+
+  const { data: sharedSummariesData } = useQuery<{ summaries: SharedChatSummary[] }>({
+    queryKey: ['clinic-shared-summaries'],
+    queryFn: async () => (await api.get<{ summaries: SharedChatSummary[] }>('/clinic/shared-summaries')).data,
+  });
+  const sharedSummaries = sharedSummariesData?.summaries ?? [];
 
   const { data: walkinSlots, isLoading: walkinSlotsLoading } = useQuery<{
     is_open: boolean;
@@ -342,6 +349,37 @@ export default function ClinicDashboard() {
         <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-center gap-2">
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{actionError}</span>
+        </div>
+      )}
+
+      {sharedSummaries.length > 0 && (
+        <div className="bg-sky-50/70 border border-sky-200 rounded-xl p-3.5 space-y-2">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-sky-900">
+            <Forward className="h-3.5 w-3.5 text-sky-600" />
+            <span>Owner-Forwarded Care Chat Summaries ({sharedSummaries.length})</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {sharedSummaries.slice(0, 4).map((s) => (
+              <div
+                key={s.summary_id}
+                className="bg-white border border-sky-200 rounded-lg p-2.5 text-[11px] space-y-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-900">
+                    {s.pet_name} ({s.pet_species})
+                  </span>
+                  {s.appt_id ? (
+                    <span className="font-mono text-[10px] text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded">
+                      Appt #{s.appt_id}
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-slate-400">Owner: {s.owner_name}</span>
+                  )}
+                </div>
+                <p className="text-slate-700 leading-relaxed">{s.summary_text}</p>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
