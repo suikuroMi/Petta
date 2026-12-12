@@ -13,7 +13,9 @@ export async function GET(request: Request) {
   const db = await getDb();
   const rows = await db.all<Record<string, unknown>>(
     `SELECT c.*,
-       (SELECT COUNT(*) FROM appointments a WHERE a.clinic_id = c.clinic_id) as total_appointments
+       (SELECT COUNT(*) FROM appointments a WHERE a.clinic_id = c.clinic_id) as total_appointments,
+       (SELECT COUNT(*) FROM users u WHERE u.clinic_id = c.clinic_id AND u.role = 'vet') as vet_count,
+       (SELECT COUNT(*) FROM users u WHERE u.clinic_id = c.clinic_id AND u.role = 'staff') as staff_count
      FROM clinics c
      ORDER BY c.verified ASC, c.clinic_id ASC`
   );
@@ -22,6 +24,8 @@ export async function GET(request: Request) {
     rows.map((c) => ({
       ...c,
       verified: Boolean(c.verified),
+      vet_count: Number(c.vet_count ?? 0),
+      staff_count: Number(c.staff_count ?? 0),
     }))
   );
 }
