@@ -482,6 +482,7 @@ export interface AssistantSessionCollectedEntities {
   preferredDate?: string;
   preferredTime?: string;
   reportedSymptoms?: ExtractedSymptom[];
+  selectedPetIds?: number[];
   candidatePetIds?: number[];
   pendingBookingMessage?: string;
   lastBookingDraft?: AssistantBookingDraft | null;
