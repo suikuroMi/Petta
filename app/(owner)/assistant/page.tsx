@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, getApiErrorMessage } from '@/lib/api';
-import { formatAge, getSpeciesEmoji } from '@/lib/format';
+import { getSpeciesEmoji } from '@/lib/format';
 import type {
   Appointment,
   AssistantBookingDraft,
@@ -25,15 +25,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
   AlertTriangle,
   Bot,
+  Check,
   Forward,
   History,
   RotateCcw,
@@ -80,7 +74,7 @@ export default function CareAssistantPage() {
     queryFn: async () => (await api.get<Clinic[]>('/clinics')).data,
   });
 
-  const [selectedPetId, setSelectedPetId] = useState<string>('');
+  const [selectedPetIdsState, setSelectedPetIdsState] = useState<number[] | null>(null);
   const [input, setInput] = useState('');
   const [activeSession, setActiveSession] = useState<AssistantSessionRecord | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
@@ -89,11 +83,19 @@ export default function CareAssistantPage() {
     summary_text: string;
     upcoming_appointments: Appointment[];
   } | null>(null);
+  const [switchingSession, setSwitchingSession] = useState(false);
   const msgSeqRef = useRef(0);
   const [messages, setMessages] = useState<ChatMessage[]>([INTRO_MESSAGE]);
 
-  const activePet =
-    pets.find((p) => String(p.pet_id) === selectedPetId) || pets[0] || null;
+  const selectedPetIds: number[] =
+    selectedPetIdsState && selectedPetIdsState.length > 0
+      ? selectedPetIdsState
+      : pets[0]
+      ? [pets[0].pet_id]
+      : [];
+
+  const selectedPets = pets.filter((p) => selectedPetIds.includes(p.pet_id));
+  const activePet = selectedPets[0] || pets[0] || null;
 
   const { data: clinicalSnapshot, isLoading: isSnapshotLoading } =
     useQuery<PatientClinicalSnapshot>({
@@ -131,8 +133,13 @@ export default function CareAssistantPage() {
         }
 
         setActiveSession(session);
-        if (session.petId) {
-          setSelectedPetId(String(session.petId));
+        if (
+          session.collectedEntities.selectedPetIds &&
+          session.collectedEntities.selectedPetIds.length > 0
+        ) {
+          setSelectedPetIdsState(session.collectedEntities.selectedPetIds);
+        } else if (session.petId) {
+          setSelectedPetIdsState([session.petId]);
         }
 
         const restored: ChatMessage[] = [INTRO_MESSAGE];
@@ -192,6 +199,83 @@ export default function CareAssistantPage() {
     setSessionNotice(notice ?? null);
   };
 
+  const restoreLogsIntoMessages = (
+    session: AssistantSessionRecord,
+    logs: AssistantSessionLogEntry[]
+  ) => {
+    const restored: ChatMessage[] = [INTRO_MESSAGE];
+    for (const log of logs) {
+      if (log.userPrompt) {
+        msgSeqRef.current += 1;
+        restored.push({
+          id: `u-restored-${log.logId}`,
+          sender: 'user',
+          text: log.userPrompt,
+        });
+      }
+      if (log.aiResponse) {
+        msgSeqRef.current += 1;
+        restored.push({
+          id: `a-restored-${log.logId}`,
+          sender: 'assistant',
+          text: log.aiResponse,
+          urgent: log.flaggedUrgent,
+        });
+      }
+    }
+    if (
+      session.collectedEntities.lastBookingDraft &&
+      restored.length > 1 &&
+      restored[restored.length - 1].sender === 'assistant'
+    ) {
+      restored[restored.length - 1].bookingDraft =
+        session.collectedEntities.lastBookingDraft;
+    }
+    setMessages(restored);
+  };
+
+  const handlePetSelectionChange = async (nextPetIds: number[]) => {
+    if (nextPetIds.length === 0 || chatMutation.isPending || switchingSession) return;
+    setSelectedPetIdsState(nextPetIds);
+    setSwitchingSession(true);
+
+    const namesLabel = pets
+      .filter((p) => nextPetIds.includes(p.pet_id))
+      .map((p) => p.name)
+      .join(', ');
+
+    try {
+      const res = await api.get<{
+        matchedSession: AssistantSessionRecord | null;
+        matchedLogs: AssistantSessionLogEntry[];
+      }>('/assistant/sessions', {
+        params: { pet_ids: nextPetIds.join(',') },
+      });
+
+      if (res.data.matchedSession) {
+        setActiveSession(res.data.matchedSession);
+        persistSessionId(res.data.matchedSession.sessionId);
+        restoreLogsIntoMessages(res.data.matchedSession, res.data.matchedLogs);
+        setSessionNotice(`Loaded past conversation for ${namesLabel}.`);
+      } else {
+        resetSessionLocal(`Started a new session for ${namesLabel}.`);
+      }
+    } catch {
+      resetSessionLocal(`Started a new session for ${namesLabel}.`);
+    } finally {
+      setSwitchingSession(false);
+    }
+  };
+
+  const togglePetInSelection = (petId: number) => {
+    const exists = selectedPetIds.includes(petId);
+    if (exists && selectedPetIds.length === 1) return;
+    const next = exists
+      ? selectedPetIds.filter((id) => id !== petId)
+      : [...selectedPetIds, petId];
+    void handlePetSelectionChange(next);
+  };
+
   const chatMutation = useMutation({
     mutationFn: async (params: { query: string; overridePetId?: number | null }) => {
       const history = messages
@@ -218,6 +302,15 @@ export default function CareAssistantPage() {
               activeSession?.collectedEntities.pendingBookingMessage
             ? null
             : activePet?.pet_id,
+        pet_ids:
+          params.overridePetId !== undefined
+            ? params.overridePetId
+              ? [params.overridePetId]
+              : []
+            : activeSession?.stage === 'CONTEXT_VALIDATION' &&
+              activeSession?.collectedEntities.pendingBookingMessage
+            ? []
+            : selectedPetIds,
         message: params.query,
         history,
         session_id: activeSession?.sessionId ?? undefined,
@@ -230,8 +323,13 @@ export default function CareAssistantPage() {
       if (data.session) {
         setActiveSession(data.session);
         persistSessionId(data.session.sessionId);
-        if (data.session.petId) {
-          setSelectedPetId(String(data.session.petId));
+        if (
+          data.session.collectedEntities.selectedPetIds &&
+          data.session.collectedEntities.selectedPetIds.length > 0
+        ) {
+          setSelectedPetIdsState(data.session.collectedEntities.selectedPetIds);
+        } else if (data.session.petId) {
+          setSelectedPetIdsState([data.session.petId]);
         }
       }
       msgSeqRef.current += 1;
@@ -387,22 +485,34 @@ export default function CareAssistantPage() {
         </div>
 
         {pets.length > 0 && (
-          <div className="w-full sm:w-64">
-            <Select
-              value={activePet ? String(activePet.pet_id) : ''}
-              onValueChange={setSelectedPetId}
-            >
-              <SelectTrigger className="h-9 text-xs bg-white">
-                <SelectValue placeholder="Select pet context" />
-              </SelectTrigger>
-              <SelectContent>
-                {pets.map((p) => (
-                  <SelectItem key={p.pet_id} value={String(p.pet_id)}>
-                    {getSpeciesEmoji(p.species)} {p.name} ({p.species} • {formatAge(p.date_of_birth)})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+          <div className="flex flex-col items-start sm:items-end gap-1">
+            <div className="flex flex-wrap gap-1.5">
+              {pets.map((p) => {
+                const isSelected = selectedPetIds.includes(p.pet_id);
+                return (
+                  <button
+                    key={p.pet_id}
+                    type="button"
+                    disabled={chatMutation.isPending || switchingSession}
+                    onClick={() => togglePetInSelection(p.pet_id)}
+                    className={
+                      isSelected
+                        ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-semibold bg-emerald-600 text-white shadow-sm transition-colors cursor-pointer disabled:opacity-60'
+                        : 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium bg-white text-slate-700 border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50 transition-colors cursor-pointer disabled:opacity-60'
+                    }
+                  >
+                    {isSelected && <Check className="h-3 w-3 shrink-0" />}
+                    <span>{getSpeciesEmoji(p.species)}</span>
+                    <span>{p.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <span className="text-[10px] text-slate-400">
+              {selectedPets.length > 1
+                ? `${selectedPets.length} pets selected for shared symptoms`
+                : 'Select 1 or more pets • Switching auto-loads or starts a new chat'}
+            </span>
           </div>
         )}
       </div>
@@ -500,12 +610,13 @@ export default function CareAssistantPage() {
 
       <Card className="overflow-hidden">
         <CardHeader className="border-b border-slate-100 py-3.5 px-4 flex flex-row items-center justify-between">
-          <CardTitle className="text-sm flex items-center gap-2">
+          <CardTitle className="text-sm flex items-center gap-2 flex-wrap">
             <Bot className="h-4 w-4 text-emerald-600" />
             Petta Care Chat
-            {activePet && (
+            {selectedPets.length > 0 && (
               <span className="text-xs font-normal text-slate-500">
-                • Context: {activePet.name} ({activePet.breed})
+                • Context:{' '}
+                {selectedPets.map((p) => `${p.name} (${p.breed})`).join(', ')}
               </span>
             )}
           </CardTitle>
@@ -544,7 +655,7 @@ export default function CareAssistantPage() {
                           type="button"
                           disabled={chatMutation.isPending}
                           onClick={() => {
-                            setSelectedPetId(String(candidate.pet_id));
+                            setSelectedPetIdsState([candidate.pet_id]);
                             handleSend(`For ${candidate.name}`, candidate.pet_id);
                           }}
                           className="rounded-full border border-emerald-300 bg-white hover:bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-800 cursor-pointer"
