@@ -22,16 +22,16 @@ function Calendar({
       classNames={{
         months: "flex flex-col sm:flex-row gap-4 relative w-full justify-center",
         month: "flex flex-col gap-3 w-full items-center",
-        month_caption: "flex justify-center pt-1 relative items-center w-full",
+        month_caption: "flex justify-center pt-1 pb-1 relative items-center w-full px-10",
         caption_label: "text-sm font-semibold text-slate-800",
-        nav: "flex items-center gap-1",
+        nav: "flex items-center justify-between w-full absolute top-1 left-0 right-0 px-1 z-10 pointer-events-none",
         button_previous: cn(
           buttonVariants({ variant: "outline" }),
-          "h-7 w-7 bg-white p-0 opacity-70 hover:opacity-100 absolute left-1 shadow-xs border-slate-200"
+          "h-7 w-7 bg-white p-0 opacity-80 hover:opacity-100 shadow-xs border-slate-200 pointer-events-auto"
         ),
         button_next: cn(
           buttonVariants({ variant: "outline" }),
-          "h-7 w-7 bg-white p-0 opacity-70 hover:opacity-100 absolute right-1 shadow-xs border-slate-200"
+          "h-7 w-7 bg-white p-0 opacity-80 hover:opacity-100 shadow-xs border-slate-200 pointer-events-auto"
         ),
         month_grid: "w-full border-collapse space-y-1",
         weeks: "flex flex-col gap-y-1.5 mt-2 w-full items-center",
