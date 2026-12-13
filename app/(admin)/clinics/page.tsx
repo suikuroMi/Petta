@@ -31,9 +31,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Plus,
   Stethoscope,
   UserMinus,
@@ -41,6 +44,16 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
+
+const STANDARD_CLINIC_SERVICES = [
+  'Routine Vaccination Booster',
+  'Deworming Treatment',
+  'General Clinical Checkup',
+  'Minor Surgical Consultation',
+  'Dental Prophylaxis',
+  'Grooming & Wellness',
+  'Emergency & Urgent Care',
+] as const;
 
 interface AdminClinicRow extends Clinic {
   total_appointments?: number;
@@ -55,10 +68,19 @@ export default function AdminClinicsVerificationPage() {
   const [location, setLocation] = useState('');
   const [addressDetail, setAddressDetail] = useState('');
   const [contactInfo, setContactInfo] = useState('');
-  const [servicesOffered, setServicesOffered] = useState(
-    'Routine Vaccination Booster, Deworming Treatment, General Clinical Checkup'
-  );
+  const [selectedServices, setSelectedServices] = useState<string[]>([
+    'Routine Vaccination Booster',
+    'Deworming Treatment',
+    'General Clinical Checkup',
+  ]);
+  const [servicesDropdownOpen, setServicesDropdownOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const toggleService = (service: string) => {
+    setSelectedServices((prev) =>
+      prev.includes(service) ? prev.filter((s) => s !== service) : [...prev, service]
+    );
+  };
 
   // Clinic Personnel Modal state
   const [staffClinic, setStaffClinic] = useState<AdminClinicRow | null>(null);
@@ -106,7 +128,7 @@ export default function AdminClinicsVerificationPage() {
           location,
           address_detail: addressDetail || undefined,
           contact_info: contactInfo,
-          services_offered: servicesOffered,
+          services_offered: selectedServices.join(', '),
           verified: true,
         })
       ).data;
@@ -117,6 +139,11 @@ export default function AdminClinicsVerificationPage() {
       setLocation('');
       setAddressDetail('');
       setContactInfo('');
+      setSelectedServices([
+        'Routine Vaccination Booster',
+        'Deworming Treatment',
+        'General Clinical Checkup',
+      ]);
       setErrorMsg(null);
       queryClient.invalidateQueries({ queryKey: ['admin-clinics'] });
       queryClient.invalidateQueries({ queryKey: ['clinics'] });
@@ -336,6 +363,10 @@ export default function AdminClinicsVerificationPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (selectedServices.length === 0) {
+                setErrorMsg('Please select at least one service offered.');
+                return;
+              }
               setErrorMsg(null);
               createClinicMutation.mutate();
             }}
@@ -380,11 +411,51 @@ export default function AdminClinicsVerificationPage() {
             </div>
             <div className="space-y-1">
               <Label className="text-xs font-semibold">Services Offered *</Label>
-              <Input
-                value={servicesOffered}
-                onChange={(e) => setServicesOffered(e.target.value)}
-                required
-              />
+              <Popover open={servicesDropdownOpen} onOpenChange={setServicesDropdownOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full justify-between h-9 px-3 text-xs font-normal bg-white"
+                  >
+                    <span className="truncate text-left">
+                      {selectedServices.length > 0
+                        ? selectedServices.join(', ')
+                        : 'Select services offered...'}
+                    </span>
+                    <ChevronDown className="h-3.5 w-3.5 text-slate-400 shrink-0 ml-2" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] p-1.5">
+                  <div className="space-y-0.5 max-h-56 overflow-y-auto">
+                    {STANDARD_CLINIC_SERVICES.map((service) => {
+                      const checked = selectedServices.includes(service);
+                      return (
+                        <button
+                          key={service}
+                          type="button"
+                          onClick={() => toggleService(service)}
+                          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-xs text-left hover:bg-slate-100 transition-colors cursor-pointer"
+                        >
+                          <span
+                            className={
+                              checked
+                                ? 'w-4 h-4 rounded border border-emerald-600 bg-emerald-600 text-white flex items-center justify-center shrink-0'
+                                : 'w-4 h-4 rounded border border-slate-300 bg-white flex items-center justify-center shrink-0'
+                            }
+                          >
+                            {checked && <Check className="h-3 w-3" />}
+                          </span>
+                          <span className="text-slate-800">{service}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </PopoverContent>
+              </Popover>
+              <p className="text-[10px] text-slate-400">
+                {selectedServices.length} service{selectedServices.length === 1 ? '' : 's'} selected
+              </p>
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
