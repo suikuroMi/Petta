@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { getSessionUser, unauthorizedResponse } from '@/lib/auth';
-import { appointmentBookingSchema } from '@/lib/validations';
+import { getAssignedActiveClinicIds } from '@/lib/services/clinic-access';
+import { appointmentBookingSchema, extractZodFieldErrors } from '@/lib/validations';
 import {
   AppointmentConflictError,
   createTransactionalAppointmentWithMeta,
@@ -33,7 +34,28 @@ export async function GET(request: Request) {
     return NextResponse.json(rows);
   }
 
-  const clinicId = user.clinic_id || 1;
+  if (user.role === 'admin') {
+    const rows = await db.all(
+      `SELECT
+         a.*, p.name as pet_name, p.species as pet_species, p.breed as pet_breed,
+         o.full_name as owner_name, o.phone_number as owner_phone,
+         c.clinic_name, c.location as clinic_location,
+         v.full_name as vet_name
+       FROM appointments a
+       JOIN pets p ON p.pet_id = a.pet_id
+       JOIN users o ON o.user_id = a.owner_id
+       JOIN clinics c ON c.clinic_id = a.clinic_id
+       LEFT JOIN users v ON v.user_id = a.attending_vet_id
+       ORDER BY a.schedule_date ASC, a.time_slot ASC`
+    );
+    return NextResponse.json(rows);
+  }
+
+  const clinicIds = await getAssignedActiveClinicIds(db, user);
+  if (clinicIds.length === 0) {
+    return NextResponse.json([]);
+  }
+  const placeholders = clinicIds.map(() => '?').join(', ');
   const rows = await db.all(
     `SELECT
        a.*, p.name as pet_name, p.species as pet_species, p.breed as pet_breed,
@@ -45,9 +67,9 @@ export async function GET(request: Request) {
      JOIN users o ON o.user_id = a.owner_id
      JOIN clinics c ON c.clinic_id = a.clinic_id
      LEFT JOIN users v ON v.user_id = a.attending_vet_id
-     WHERE (? = 'admin' OR a.clinic_id = ?)
+     WHERE a.clinic_id IN (${placeholders})
      ORDER BY a.schedule_date ASC, a.time_slot ASC`,
-    [user.role, clinicId]
+    clinicIds
   );
 
   return NextResponse.json(rows);
@@ -80,7 +102,10 @@ export async function POST(request: Request) {
 
     if (!parsed.success) {
       return NextResponse.json(
-        { message: parsed.error.issues[0]?.message || 'Invalid appointment details' },
+        {
+          message: parsed.error.issues[0]?.message || 'Invalid appointment details',
+          fieldErrors: extractZodFieldErrors(parsed.error),
+        },
         { status: 400 }
       );
     }

@@ -7,11 +7,12 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import { api, getApiErrorMessage } from '@/lib/api';
 import { formatDateDisplay, formatTimeDisplay } from '@/lib/format';
+import { appointmentBookingSchema, extractZodFieldErrors } from '@/lib/validations';
 import type { Clinic, ClinicSlotAvailability, Pet } from '@/types';
 import { DatePickerTime } from '@/components/date-picker-time';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FieldError, FieldLabel, fieldErrorClass } from '@/components/ui/field-label';
 import { Textarea } from '@/components/ui/textarea';
 import {
   Select,
@@ -39,6 +40,7 @@ function BookAppointmentContent() {
   const [selectedDateObj, setSelectedDateObj] = useState<Date | undefined>(new Date());
   const [selectedDateStr, setSelectedDateStr] = useState<string>(format(new Date(), 'yyyy-MM-dd'));
   const [selectedTime, setSelectedTime] = useState<string>('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const idempotencyRef = useRef<{ signature: string; key: string } | null>(null);
 
@@ -215,9 +217,9 @@ function BookAppointmentContent() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold text-slate-700">Select Pet *</Label>
+              <FieldLabel required>Select Pet</FieldLabel>
               <Select value={petId} onValueChange={setPetId}>
-                <SelectTrigger>
+                <SelectTrigger className={fieldErrorClass(Boolean(fieldErrors.pet_id))}>
                   <SelectValue placeholder="Choose a pet" />
                 </SelectTrigger>
                 <SelectContent>
@@ -228,14 +230,13 @@ function BookAppointmentContent() {
                   ))}
                 </SelectContent>
               </Select>
+              <FieldError message={fieldErrors.pet_id} />
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold text-slate-700">
-                Select Veterinary Clinic *
-              </Label>
+              <FieldLabel required>Select Veterinary Clinic</FieldLabel>
               <Select value={clinicId} onValueChange={handleClinicChange}>
-                <SelectTrigger>
+                <SelectTrigger className={fieldErrorClass(Boolean(fieldErrors.clinic_id))}>
                   <SelectValue placeholder="Choose verified clinic" />
                 </SelectTrigger>
                 <SelectContent>
@@ -246,12 +247,13 @@ function BookAppointmentContent() {
                   ))}
                 </SelectContent>
               </Select>
+              <FieldError message={fieldErrors.clinic_id} />
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold text-slate-700">Service Type *</Label>
+              <FieldLabel required>Service Type</FieldLabel>
               <Select value={serviceType} onValueChange={setServiceType}>
-                <SelectTrigger>
+                <SelectTrigger className={fieldErrorClass(Boolean(fieldErrors.service_type))}>
                   <SelectValue placeholder="Select service" />
                 </SelectTrigger>
                 <SelectContent>
@@ -262,14 +264,13 @@ function BookAppointmentContent() {
                   ))}
                 </SelectContent>
               </Select>
+              <FieldError message={fieldErrors.service_type} />
             </div>
           </div>
         )}
 
         <div className="space-y-1.5 text-xs">
-          <Label className="text-xs font-semibold text-slate-700">
-            Visit Notes / Symptoms (Optional)
-          </Label>
+          <FieldLabel optional>Visit Notes / Symptoms</FieldLabel>
           <Textarea
             rows={2}
             value={chiefComplaint}
@@ -360,16 +361,23 @@ function BookAppointmentContent() {
         </Link>
         <Button
           size="sm"
-          disabled={
-            !petId ||
-            !clinicId ||
-            !serviceType ||
-            !selectedDateStr ||
-            !selectedTime ||
-            bookingMutation.isPending
-          }
+          disabled={bookingMutation.isPending}
           onClick={() => {
             setSubmitError(null);
+            setFieldErrors({});
+            const parsed = appointmentBookingSchema.safeParse({
+              pet_id: petId ? Number(petId) : undefined,
+              clinic_id: clinicId ? Number(clinicId) : undefined,
+              service_type: serviceType,
+              schedule_date: selectedDateStr,
+              time_slot: selectedTime,
+              chief_complaint: chiefComplaint || undefined,
+            });
+            if (!parsed.success) {
+              setFieldErrors(extractZodFieldErrors(parsed.error));
+              setSubmitError(parsed.error.issues[0]?.message || 'Please complete all required fields');
+              return;
+            }
             bookingMutation.mutate();
           }}
         >

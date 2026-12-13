@@ -5,11 +5,12 @@ import Link from 'next/link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, getApiErrorMessage } from '@/lib/api';
 import { formatAge, formatDateDisplay, getSpeciesEmoji } from '@/lib/format';
+import { extractZodFieldErrors, petSchema } from '@/lib/validations';
 import type { Pet } from '@/types';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FieldError, FieldLabel, fieldErrorClass } from '@/components/ui/field-label';
 import { Badge } from '@/components/ui/badge';
 import {
   Dialog,
@@ -30,6 +31,7 @@ import {
   Hash,
   ArrowRight,
   AlertCircle,
+  CheckCircle2,
   Pencil,
   Trash2,
   Scale,
@@ -63,8 +65,10 @@ export default function MyPetsPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingPet, setEditingPet] = useState<Pet | null>(null);
   const [formState, setFormState] = useState<PetFormState>(EMPTY_FORM);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const { data: pets = [], isLoading } = useQuery<Pet[]>({
     queryKey: ['my-pets'],
@@ -74,6 +78,7 @@ export default function MyPetsPage() {
   const openCreateModal = () => {
     setEditingPet(null);
     setFormState(EMPTY_FORM);
+    setFieldErrors({});
     setServerError(null);
     setIsModalOpen(true);
   };
@@ -90,6 +95,7 @@ export default function MyPetsPage() {
       allergies: pet.allergies || '',
       microchip_id: pet.microchip_id || '',
     });
+    setFieldErrors({});
     setServerError(null);
     setIsModalOpen(true);
   };
@@ -109,6 +115,9 @@ export default function MyPetsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['my-pets'] });
+      setSuccessMsg(
+        editingPet ? `Updated ${formState.name}'s profile.` : `Registered ${formState.name} successfully.`
+      );
       setIsModalOpen(false);
     },
     onError: (err) => {
@@ -143,6 +152,22 @@ export default function MyPetsPage() {
           <Plus className="h-4 w-4" /> Register Pet
         </Button>
       </div>
+
+      {successMsg && (
+        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+            <span>{successMsg}</span>
+          </div>
+          <button
+            type="button"
+            className="text-xs font-bold underline cursor-pointer"
+            onClick={() => setSuccessMsg(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {bannerError && (
         <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-center justify-between gap-2">
@@ -284,29 +309,37 @@ export default function MyPetsPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              setFieldErrors({});
               setServerError(null);
+              const parsed = petSchema.safeParse(formState);
+              if (!parsed.success) {
+                setFieldErrors(extractZodFieldErrors(parsed.error));
+                return;
+              }
               savePetMutation.mutate();
             }}
+            noValidate
             className="space-y-3.5 text-xs"
           >
             <div className="space-y-1">
-              <Label className="text-xs font-semibold text-slate-700">Pet Name *</Label>
+              <FieldLabel required>Pet Name</FieldLabel>
               <Input
                 value={formState.name}
                 onChange={(e) => setFormState({ ...formState, name: e.target.value })}
                 placeholder="e.g. Milo"
-                required
+                className={fieldErrorClass(Boolean(fieldErrors.name))}
               />
+              <FieldError message={fieldErrors.name} />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label className="text-xs font-semibold text-slate-700">Species *</Label>
+                <FieldLabel required>Species</FieldLabel>
                 <Select
                   value={formState.species}
                   onValueChange={(val) => setFormState({ ...formState, species: val })}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger className={fieldErrorClass(Boolean(fieldErrors.species))}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -317,10 +350,11 @@ export default function MyPetsPage() {
                     <SelectItem value="Other">Other</SelectItem>
                   </SelectContent>
                 </Select>
+                <FieldError message={fieldErrors.species} />
               </div>
 
               <div className="space-y-1">
-                <Label className="text-xs font-semibold text-slate-700">Sex *</Label>
+                <FieldLabel required>Sex</FieldLabel>
                 <Select
                   value={formState.sex}
                   onValueChange={(val: 'Male' | 'Female' | 'Unknown') =>
@@ -341,17 +375,18 @@ export default function MyPetsPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label className="text-xs font-semibold text-slate-700">Breed *</Label>
+                <FieldLabel required>Breed</FieldLabel>
                 <Input
                   value={formState.breed}
                   onChange={(e) => setFormState({ ...formState, breed: e.target.value })}
                   placeholder="e.g. Golden Retriever"
-                  required
+                  className={fieldErrorClass(Boolean(fieldErrors.breed))}
                 />
+                <FieldError message={fieldErrors.breed} />
               </div>
 
               <div className="space-y-1">
-                <Label className="text-xs font-semibold text-slate-700">Weight (kg)</Label>
+                <FieldLabel optional>Weight (kg)</FieldLabel>
                 <Input
                   type="number"
                   step="0.1"
@@ -360,23 +395,26 @@ export default function MyPetsPage() {
                     setFormState({ ...formState, current_weight_kg: e.target.value })
                   }
                   placeholder="e.g. 28.5"
+                  className={fieldErrorClass(Boolean(fieldErrors.current_weight_kg))}
                 />
+                <FieldError message={fieldErrors.current_weight_kg} />
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label className="text-xs font-semibold text-slate-700">Date of Birth *</Label>
+                <FieldLabel required>Date of Birth</FieldLabel>
                 <Input
                   type="date"
                   value={formState.date_of_birth}
                   onChange={(e) => setFormState({ ...formState, date_of_birth: e.target.value })}
-                  required
+                  className={fieldErrorClass(Boolean(fieldErrors.date_of_birth))}
                 />
+                <FieldError message={fieldErrors.date_of_birth} />
               </div>
 
               <div className="space-y-1">
-                <Label className="text-xs font-semibold text-slate-700">Microchip ID</Label>
+                <FieldLabel optional>Microchip ID</FieldLabel>
                 <Input
                   value={formState.microchip_id}
                   onChange={(e) => setFormState({ ...formState, microchip_id: e.target.value })}
@@ -387,7 +425,7 @@ export default function MyPetsPage() {
             </div>
 
             <div className="space-y-1">
-              <Label className="text-xs font-semibold text-slate-700">Known Allergies</Label>
+              <FieldLabel optional>Known Allergies</FieldLabel>
               <Input
                 value={formState.allergies}
                 onChange={(e) => setFormState({ ...formState, allergies: e.target.value })}

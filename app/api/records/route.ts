@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { forbiddenResponse, getSessionUser, unauthorizedResponse } from '@/lib/auth';
-import { healthRecordSchema } from '@/lib/validations';
+import { extractZodFieldErrors, healthRecordSchema } from '@/lib/validations';
 import { insertImmutableHealthRecord } from '@/lib/services/records';
 
 export async function POST(request: Request) {
@@ -19,7 +19,10 @@ export async function POST(request: Request) {
 
     if (!parsed.success) {
       return NextResponse.json(
-        { message: parsed.error.issues[0]?.message || 'Invalid clinical record payload' },
+        {
+          message: parsed.error.issues[0]?.message || 'Invalid clinical record payload',
+          fieldErrors: extractZodFieldErrors(parsed.error),
+        },
         { status: 400 }
       );
     }

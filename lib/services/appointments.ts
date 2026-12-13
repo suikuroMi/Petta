@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
 import { getDb, type DbClient, type DbExecutor } from '@/lib/db';
+import { createAlertNotification } from '@/lib/services/alerts';
+import { recordAuditLog } from '@/lib/services/audit-log';
+import { userCanAccessClinic } from '@/lib/services/clinic-access';
 import {
   formatTime12h,
   generateTimeSlots,
@@ -173,6 +176,7 @@ const JOINED_APPOINTMENT_SELECT = `
 export interface CreateBookingInput {
   pet_id: number;
   clinic_id: number;
+  attending_vet_id?: number | null;
   service_type: string;
   schedule_date: string;
   time_slot: string;
@@ -279,16 +283,21 @@ export async function createTransactionalAppointmentWithMeta(
         clinic_id: number;
         clinic_name: string;
         verified: number;
+        is_active: number | null;
         slot_duration_minutes: number;
         default_max_per_slot: number;
       }>(
-        `SELECT clinic_id, clinic_name, verified, slot_duration_minutes, default_max_per_slot
+        `SELECT clinic_id, clinic_name, verified, is_active, slot_duration_minutes, default_max_per_slot
          FROM clinics WHERE clinic_id = ?`,
         [input.clinic_id]
       );
 
       if (!clinic) {
         throw new AppointmentConflictError('Selected clinic was not found', 404);
+      }
+
+      if (clinic.is_active === 0) {
+        throw new AppointmentConflictError('Selected clinic is currently inactive', 400);
       }
 
       if (!clinic.verified) {
@@ -356,7 +365,40 @@ export async function createTransactionalAppointmentWithMeta(
 
       const initialStatus =
         actor.role === 'staff' || actor.role === 'vet' ? 'Confirmed' : 'Pending';
-      const attendingVetId = actor.role === 'vet' ? actor.user_id : null;
+      let attendingVetId: number | null = actor.role === 'vet' ? actor.user_id : null;
+
+      if (input.attending_vet_id) {
+        const vetRow = await tx.get<{
+          user_id: number;
+          role: string;
+          is_active: number | null;
+          clinic_id: number | null;
+        }>(
+          `SELECT user_id, role, is_active, clinic_id FROM users WHERE user_id = ?`,
+          [input.attending_vet_id]
+        );
+        if (!vetRow || vetRow.role !== 'vet') {
+          throw new AppointmentConflictError('Selected attending veterinarian was not found', 400);
+        }
+        if (vetRow.is_active === 0) {
+          throw new AppointmentConflictError(
+            'Inactive veterinarians cannot receive new appointments',
+            400
+          );
+        }
+        const activeAssign = await tx.get<{ assignment_id: number }>(
+          `SELECT assignment_id FROM veterinarian_clinic_assignments
+           WHERE vet_id = ? AND clinic_id = ? AND is_active = 1`,
+          [input.attending_vet_id, input.clinic_id]
+        );
+        if (!activeAssign && Number(vetRow.clinic_id) !== Number(input.clinic_id)) {
+          throw new AppointmentConflictError(
+            'Selected veterinarian is not actively assigned to this clinic',
+            400
+          );
+        }
+        attendingVetId = input.attending_vet_id;
+      }
       const dateTime = `${input.schedule_date}T${input.time_slot}:00`;
 
       // 4. Insert with all-NULL or all-NOT-NULL idempotency triplet
@@ -404,6 +446,38 @@ export async function createTransactionalAppointmentWithMeta(
           input.schedule_date,
         ]
       );
+
+      if (initialStatus === 'Pending') {
+        await createAlertNotification(tx, {
+          dedupeKey: `appt-pending:${apptId}`,
+          clinicId: input.clinic_id,
+          petId: pet.pet_id,
+          apptId,
+          assignedUserId: attendingVetId,
+          category: 'pending_appointment',
+          severity: 'medium',
+          title: `Pending Appointment Request — ${pet.name}`,
+          message: `${input.service_type} requested for ${input.schedule_date} at ${formatTime12h(input.time_slot)}.`,
+        });
+      }
+
+      await recordAuditLog(tx, {
+        recordType: 'appointment',
+        recordId: apptId,
+        action: 'appointment_created',
+        newValue: {
+          pet_id: input.pet_id,
+          clinic_id: input.clinic_id,
+          attending_vet_id: attendingVetId,
+          service_type: input.service_type,
+          schedule_date: input.schedule_date,
+          time_slot: input.time_slot,
+          status: initialStatus,
+        },
+        actor,
+        clinicId: input.clinic_id,
+        petId: input.pet_id,
+      });
 
       const created = await tx.get<Appointment>(JOINED_APPOINTMENT_SELECT, [apptId]);
       if (!created) {
@@ -514,6 +588,13 @@ export async function rescheduleTransactionalAppointment(
       throw new AppointmentConflictError('You can only reschedule your own appointments', 403);
     }
 
+    if ((actor.role === 'vet' || actor.role === 'staff') && !(await userCanAccessClinic(tx, actor, clinicId))) {
+      throw new AppointmentConflictError(
+        'You can only reschedule appointments for your assigned clinic(s)',
+        403
+      );
+    }
+
     if (existing.status === 'Completed' || existing.status === 'Cancelled') {
       throw new AppointmentConflictError(
         `Cannot reschedule an appointment that is already ${existing.status}`,
@@ -604,6 +685,25 @@ export async function rescheduleTransactionalAppointment(
         input.schedule_date,
       ]
     );
+
+    await recordAuditLog(tx, {
+      recordType: 'appointment',
+      recordId: apptId,
+      action: 'appointment_rescheduled',
+      previousValue: {
+        schedule_date: existing.schedule_date,
+        time_slot: existing.time_slot,
+        status: existing.status,
+      },
+      newValue: {
+        schedule_date: input.schedule_date,
+        time_slot: input.time_slot,
+        status: nextStatus,
+      },
+      actor,
+      clinicId: existing.clinic_id,
+      petId: existing.pet_id,
+    });
 
     const updated = await tx.get<Appointment>(JOINED_APPOINTMENT_SELECT, [apptId]);
     if (!updated) {

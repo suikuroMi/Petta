@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import { getDb, type SqlParam } from '@/lib/db';
 import { forbiddenResponse, getSessionUser, unauthorizedResponse } from '@/lib/auth';
-import { healthRecordSchema } from '@/lib/validations';
+import { userCanAccessPet } from '@/lib/services/clinic-access';
 import { insertImmutableHealthRecord } from '@/lib/services/records';
+import { extractZodFieldErrors, healthRecordSchema } from '@/lib/validations';
 
 export async function GET(
   request: Request,
@@ -29,6 +30,13 @@ export async function GET(
 
   if (user.role === 'owner' && pet.owner_id !== user.user_id) {
     return forbiddenResponse('You can only view health ledgers for your own pets');
+  }
+
+  if (user.role === 'vet' || user.role === 'staff') {
+    const canAccess = await userCanAccessPet(db, user, petId);
+    if (!canAccess) {
+      return forbiddenResponse('You can only view medical records for patients of your assigned clinic');
+    }
   }
 
   const { searchParams } = new URL(request.url);
@@ -90,7 +98,10 @@ export async function POST(
 
     if (!parsed.success) {
       return NextResponse.json(
-        { message: parsed.error.issues[0]?.message || 'Invalid clinical record payload' },
+        {
+          message: parsed.error.issues[0]?.message || 'Invalid clinical record payload',
+          fieldErrors: extractZodFieldErrors(parsed.error),
+        },
         { status: 400 }
       );
     }

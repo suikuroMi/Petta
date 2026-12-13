@@ -5,8 +5,10 @@ import { AuthGuard } from '@/components/auth-guard';
 
 const CLINIC_NAV = [
   { label: 'Queue Dashboard', href: '/dashboard' },
-  { label: 'Capacity & Schedules', href: '/schedule' },
+  { label: 'AI Alerts', href: '/alerts' },
   { label: 'Patient Ledger', href: '/records' },
+  { label: 'Capacity & Schedules', href: '/schedule' },
+  { label: 'Record History', href: '/history' },
 ];
 
 export default function ClinicLayout({ children }: { children: React.ReactNode }) {

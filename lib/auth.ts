@@ -60,7 +60,7 @@ export async function getSessionUser(request?: Request): Promise<User | null> {
 
   if (!token) return null;
 
-  const row = await db.get<User & { expires_at: string; is_active: number | null }>(
+  const row = await db.get<Omit<User, 'is_active'> & { expires_at: string; is_active: number | null }>(
     `SELECT
        u.user_id, u.full_name, u.email, u.phone_number, u.role,
        u.clinic_id, c.clinic_name, u.license_number, u.specialization,

@@ -2,12 +2,13 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { format } from 'date-fns';
+import { format, startOfMonth } from 'date-fns';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, getApiErrorMessage } from '@/lib/api';
 import { formatDateDisplay, formatTimeDisplay } from '@/lib/format';
 import type { Appointment, ClinicSlotAvailability } from '@/types';
 import { AppointmentStatusBadge } from '@/components/status-badge';
+import { AppointmentCalendarView } from '@/components/appointment-calendar-view';
 import { DatePickerTime } from '@/components/date-picker-time';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -26,14 +27,21 @@ import {
   RefreshCw,
   AlertCircle,
   Info,
+  List,
+  CalendarDays,
+  Stethoscope,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 type TabFilter = 'all' | 'upcoming' | 'completed' | 'cancelled';
+type ViewMode = 'list' | 'calendar';
 
 export default function MyAppointmentsPage() {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<TabFilter>('all');
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [calendarMonth, setCalendarMonth] = useState<Date>(startOfMonth(new Date()));
+
   const [rescheduleTarget, setRescheduleTarget] = useState<Appointment | null>(null);
   const [rescheduleDateObj, setRescheduleDateObj] = useState<Date | undefined>(undefined);
   const [rescheduleDateStr, setRescheduleDateStr] = useState('');
@@ -114,19 +122,52 @@ export default function MyAppointmentsPage() {
   };
 
   return (
-    <div className="w-full max-w-4xl mx-auto px-[clamp(1rem,3vw,1.5rem)] py-[clamp(1rem,2.5vh,1.75rem)] space-y-[clamp(1rem,2.5vh,1.5rem)] overflow-x-hidden">
+    <div className="w-full max-w-5xl mx-auto px-[clamp(1rem,3vw,1.5rem)] py-[clamp(1rem,2.5vh,1.75rem)] space-y-[clamp(1rem,2.5vh,1.5rem)] overflow-x-hidden">
       <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4">
         <div>
-          <h1 className="text-[clamp(1.25rem,4vw,1.75rem)] font-bold text-slate-900 leading-tight">Appointments</h1>
+          <h1 className="text-[clamp(1.25rem,4vw,1.75rem)] font-bold text-slate-900 leading-tight">
+            Appointments
+          </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Track real-time clinic approvals, check-in status, and reschedule visits.
+            Track clinic approvals, switch between list and monthly calendar views, and manage
+            visits.
           </p>
         </div>
-        <Link href="/appointments/book">
-          <Button size="sm">
-            <Plus className="h-4 w-4" /> Book Appointment
-          </Button>
-        </Link>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={cn(
+                'px-2.5 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors',
+                viewMode === 'list'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-600 hover:bg-slate-50'
+              )}
+            >
+              <List className="h-3.5 w-3.5" /> List
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('calendar')}
+              className={cn(
+                'px-2.5 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors',
+                viewMode === 'calendar'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-600 hover:bg-slate-50'
+              )}
+            >
+              <CalendarDays className="h-3.5 w-3.5" /> Calendar
+            </button>
+          </div>
+
+          <Link href="/appointments/book">
+            <Button size="sm">
+              <Plus className="h-4 w-4" /> Book Appointment
+            </Button>
+          </Link>
+        </div>
       </div>
 
       {/* Policy Notice */}
@@ -138,7 +179,7 @@ export default function MyAppointmentsPage() {
         </span>
       </div>
 
-      {/* Filter Tabs */}
+      {/* Filter Tabs (Preserved Across Calendar Month Navigation) */}
       <div className="flex gap-2 overflow-x-auto pb-1 text-xs border-b border-slate-200">
         {(
           [
@@ -173,6 +214,14 @@ export default function MyAppointmentsPage() {
 
       {isLoading ? (
         <div className="py-12 text-center text-xs text-slate-500">Loading appointments...</div>
+      ) : viewMode === 'calendar' ? (
+        <AppointmentCalendarView
+          appointments={filtered}
+          monthDate={calendarMonth}
+          onMonthChange={setCalendarMonth}
+          onReschedule={openReschedule}
+          onCancel={(appt) => cancelMutation.mutate(appt.appt_id)}
+        />
       ) : filtered.length === 0 ? (
         <Card className="text-center py-12">
           <CardContent className="space-y-3">
@@ -205,10 +254,15 @@ export default function MyAppointmentsPage() {
                       </span>
                       <AppointmentStatusBadge status={appt.status} />
                     </div>
-                    <p className="text-xs text-slate-500 flex items-center gap-1.5">
+                    <p className="text-xs text-slate-500 flex items-center gap-1.5 flex-wrap">
                       <MapPin className="h-3.5 w-3.5 text-slate-400" />
                       {appt.clinic_name || `Clinic #${appt.clinic_id}`}
                       {appt.clinic_location ? ` (${appt.clinic_location})` : ''}
+                      {appt.vet_name && (
+                        <span className="inline-flex items-center gap-1 text-emerald-700 font-medium ml-1">
+                          <Stethoscope className="h-3 w-3" /> {appt.vet_name}
+                        </span>
+                      )}
                     </p>
                   </div>
 

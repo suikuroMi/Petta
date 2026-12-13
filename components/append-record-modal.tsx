@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, getApiErrorMessage } from '@/lib/api';
+import { extractZodFieldErrors, healthRecordSchema } from '@/lib/validations';
 import type { Pet, RecordType } from '@/types';
 import { addMonthsToDate } from '@/lib/format';
 import {
@@ -14,7 +15,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FieldError, FieldLabel, fieldErrorClass } from '@/components/ui/field-label';
 import { Textarea } from '@/components/ui/textarea';
 import {
   Select,
@@ -66,6 +67,7 @@ function AppendRecordForm({
   const [treatmentPlan, setTreatmentPlan] = useState('');
   const [notes, setNotes] = useState('');
   const [completeAppt, setCompleteAppt] = useState(Boolean(defaultApptId));
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const { data: pets = [] } = useQuery<Pet[]>({
@@ -114,6 +116,7 @@ function AppendRecordForm({
       queryClient.invalidateQueries({ queryKey: ['clinic-appointments'] });
       queryClient.invalidateQueries({ queryKey: ['clinical-records'] });
       queryClient.invalidateQueries({ queryKey: ['health-records'] });
+      queryClient.invalidateQueries({ queryKey: ['pet-weights'] });
       queryClient.invalidateQueries({ queryKey: ['my-pets'] });
       queryClient.invalidateQueries({ queryKey: ['clinic-all-pets'] });
       onSuccess?.();
@@ -175,15 +178,41 @@ function AppendRecordForm({
         onSubmit={(e) => {
           e.preventDefault();
           setErrorMsg(null);
+          setFieldErrors({});
+          const petId = Number(selectedPetId || defaultPet?.pet_id);
+          const parsed = healthRecordSchema.safeParse({
+            pet_id: petId || undefined,
+            appt_id: defaultApptId || undefined,
+            record_type: recordType,
+            date_administered: dateAdministered,
+            vaccine_name: vaccineName || undefined,
+            manufacturer: manufacturer || undefined,
+            batch_lot_number: batchLotNumber || undefined,
+            dosage_info: dosageInfo || undefined,
+            next_due_date: nextDueDate || undefined,
+            weight_kg: weightKg || undefined,
+            temperature_c: temperatureC || undefined,
+            clinical_findings: clinicalFindings || undefined,
+            diagnosis: diagnosis || undefined,
+            treatment_plan: treatmentPlan || undefined,
+            notes: notes || undefined,
+            complete_appointment: completeAppt && Boolean(defaultApptId),
+          });
+          if (!parsed.success) {
+            setFieldErrors(extractZodFieldErrors(parsed.error));
+            setErrorMsg(parsed.error.issues[0]?.message || 'Please fix highlighted fields');
+            return;
+          }
           mutation.mutate();
         }}
+        noValidate
         className="space-y-4 text-xs"
       >
         {!defaultPet && (
           <div className="space-y-1.5">
-            <Label className="text-xs font-semibold text-slate-700">Select Patient *</Label>
+            <FieldLabel required>Select Patient</FieldLabel>
             <Select value={selectedPetId} onValueChange={setSelectedPetId}>
-              <SelectTrigger className="h-9 text-xs">
+              <SelectTrigger className={cn('h-9 text-xs', fieldErrorClass(Boolean(fieldErrors.pet_id)))}>
                 <SelectValue placeholder="Choose registered patient..." />
               </SelectTrigger>
               <SelectContent>
@@ -194,11 +223,12 @@ function AppendRecordForm({
                 ))}
               </SelectContent>
             </Select>
+            <FieldError message={fieldErrors.pet_id} />
           </div>
         )}
 
         <div className="space-y-1.5">
-          <Label className="text-xs font-semibold text-slate-700">Record Type</Label>
+          <FieldLabel required>Record Type</FieldLabel>
           <div className="grid grid-cols-3 gap-2">
             {[
               { value: 'vaccine' as const, label: 'Vaccine' },
@@ -225,9 +255,9 @@ function AppendRecordForm({
         {(recordType === 'vaccine' || recordType === 'deworming') && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
-              <Label className="text-xs font-semibold text-slate-700">
-                {recordType === 'vaccine' ? 'Vaccine Name *' : 'Dewormer / Product *'}
-              </Label>
+              <FieldLabel required={recordType === 'vaccine'} optional={recordType === 'deworming'}>
+                {recordType === 'vaccine' ? 'Vaccine Name' : 'Dewormer / Product'}
+              </FieldLabel>
               <Input
                 value={vaccineName}
                 onChange={(e) => setVaccineName(e.target.value)}
@@ -236,23 +266,24 @@ function AppendRecordForm({
                     ? 'e.g. DHPPi+L Booster'
                     : 'e.g. Endogard Broad Spectrum'
                 }
-                required={recordType === 'vaccine'}
+                className={fieldErrorClass(Boolean(fieldErrors.vaccine_name))}
               />
+              <FieldError message={fieldErrors.vaccine_name} />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs font-semibold text-slate-700">
-                Batch / Lot Number {recordType === 'vaccine' ? '*' : ''}
-              </Label>
+              <FieldLabel required={recordType === 'vaccine'} optional={recordType === 'deworming'}>
+                Batch / Lot Number
+              </FieldLabel>
               <Input
                 value={batchLotNumber}
                 onChange={(e) => setBatchLotNumber(e.target.value)}
                 placeholder="e.g. VAC-2026-9981B"
-                className="font-mono"
-                required={recordType === 'vaccine'}
+                className={cn('font-mono', fieldErrorClass(Boolean(fieldErrors.batch_lot_number)))}
               />
+              <FieldError message={fieldErrors.batch_lot_number} />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs font-semibold text-slate-700">Manufacturer</Label>
+              <FieldLabel optional>Manufacturer</FieldLabel>
               <Input
                 value={manufacturer}
                 onChange={(e) => setManufacturer(e.target.value)}
@@ -260,7 +291,7 @@ function AppendRecordForm({
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs font-semibold text-slate-700">Dosage / Route</Label>
+              <FieldLabel optional>Dosage / Route</FieldLabel>
               <Input
                 value={dosageInfo}
                 onChange={(e) => setDosageInfo(e.target.value)}
@@ -272,55 +303,62 @@ function AppendRecordForm({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="space-y-1">
-            <Label className="text-xs font-semibold text-slate-700">Date Administered *</Label>
+            <FieldLabel required>Date Administered</FieldLabel>
             <Input
               type="date"
               value={dateAdministered}
               onChange={(e) => setDateAdministered(e.target.value)}
-              required
+              className={fieldErrorClass(Boolean(fieldErrors.date_administered))}
             />
+            <FieldError message={fieldErrors.date_administered} />
           </div>
           {recordType !== 'note' && (
             <div className="space-y-1">
-              <Label className="text-xs font-semibold text-slate-700">
+              <FieldLabel optional>
                 {recordType === 'vaccine' ? 'Next Booster Due' : 'Next Cycle Due'}
-              </Label>
+              </FieldLabel>
               <Input
                 type="date"
                 value={nextDueDate}
                 onChange={(e) => setNextDueDate(e.target.value)}
+                className={fieldErrorClass(Boolean(fieldErrors.next_due_date))}
               />
+              <FieldError message={fieldErrors.next_due_date} />
             </div>
           )}
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
-            <Label className="text-xs font-semibold text-slate-700">Weight (kg)</Label>
+            <FieldLabel optional>Weight (kg)</FieldLabel>
             <Input
               type="number"
               step="0.1"
               value={weightKg}
               onChange={(e) => setWeightKg(e.target.value)}
               placeholder="e.g. 28.5"
+              className={fieldErrorClass(Boolean(fieldErrors.weight_kg))}
             />
+            <FieldError message={fieldErrors.weight_kg} />
           </div>
           <div className="space-y-1">
-            <Label className="text-xs font-semibold text-slate-700">Temperature (°C)</Label>
+            <FieldLabel optional>Temperature (°C)</FieldLabel>
             <Input
               type="number"
               step="0.1"
               value={temperatureC}
               onChange={(e) => setTemperatureC(e.target.value)}
               placeholder="e.g. 38.5"
+              className={fieldErrorClass(Boolean(fieldErrors.temperature_c))}
             />
+            <FieldError message={fieldErrors.temperature_c} />
           </div>
         </div>
 
         {recordType === 'note' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
-              <Label className="text-xs font-semibold text-slate-700">Clinical Findings</Label>
+              <FieldLabel optional>Clinical Findings</FieldLabel>
               <Input
                 value={clinicalFindings}
                 onChange={(e) => setClinicalFindings(e.target.value)}
@@ -328,7 +366,7 @@ function AppendRecordForm({
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs font-semibold text-slate-700">Diagnosis</Label>
+              <FieldLabel optional>Diagnosis</FieldLabel>
               <Input
                 value={diagnosis}
                 onChange={(e) => setDiagnosis(e.target.value)}
@@ -339,9 +377,7 @@ function AppendRecordForm({
         )}
 
         <div className="space-y-1">
-          <Label className="text-xs font-semibold text-slate-700">
-            Clinical Observation &amp; Treatment Notes
-          </Label>
+          <FieldLabel optional>Clinical Observation &amp; Treatment Notes</FieldLabel>
           <Textarea
             rows={2}
             value={notes}
@@ -352,7 +388,7 @@ function AppendRecordForm({
 
         {recordType === 'note' && (
           <div className="space-y-1">
-            <Label className="text-xs font-semibold text-slate-700">Treatment Plan / Rx</Label>
+            <FieldLabel optional>Treatment Plan / Rx</FieldLabel>
             <Textarea
               rows={2}
               value={treatmentPlan}

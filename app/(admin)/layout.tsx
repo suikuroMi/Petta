@@ -5,6 +5,8 @@ import { AuthGuard } from '@/components/auth-guard';
 
 const ADMIN_NAV = [
   { label: 'Clinic Governance', href: '/clinics' },
+  { label: 'AI Monitoring', href: '/ai-monitoring' },
+  { label: 'Audit History', href: '/audit-history' },
   { label: 'Queue Monitor', href: '/dashboard' },
 ];
 

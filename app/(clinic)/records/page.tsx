@@ -8,11 +8,15 @@ import { useAuth } from '@/lib/hooks/use-auth';
 import { formatAge, formatDateDisplay, getSpeciesEmoji } from '@/lib/format';
 import type { HealthRecord, Pet, SharedChatSummary } from '@/types';
 import { AppendRecordModal } from '@/components/append-record-modal';
+import { PetWeightHistory } from '@/components/pet-weight-history';
+import { AuditHistoryPanel } from '@/components/audit-history-panel';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { Search, Plus, ShieldCheck, Pill, FileText, AlertTriangle, Forward } from 'lucide-react';
+import { Search, Plus, ShieldCheck, Pill, FileText, AlertTriangle, Forward, Scale, History } from 'lucide-react';
 import { cn } from '@/lib/utils';
+
+type RecordsTab = 'ledger' | 'weights' | 'history';
 
 function ClinicalRecordsContent() {
   const searchParams = useSearchParams();
@@ -20,16 +24,22 @@ function ClinicalRecordsContent() {
   const { data: user } = useAuth();
 
   const [queryText, setQueryText] = useState('');
+  const [lookupExact, setLookupExact] = useState('');
   const [selectedPetIdState, setSelectedPetIdState] = useState<number | null>(
     initialPetId ? Number(initialPetId) : null
   );
+  const [activeTab, setActiveTab] = useState<RecordsTab>('ledger');
   const [modalOpen, setModalOpen] = useState(false);
 
   const { data: pets = [], isLoading: petsLoading } = useQuery<Pet[]>({
-    queryKey: ['clinic-pets-directory', queryText],
+    queryKey: ['clinic-pets-directory', queryText, lookupExact],
     queryFn: async () => {
       const res = await api.get<Pet[]>('/pets', {
-        params: queryText ? { q: queryText } : undefined,
+        params: lookupExact
+          ? { lookup: lookupExact }
+          : queryText
+          ? { q: queryText }
+          : undefined,
       });
       return res.data;
     },
@@ -81,14 +91,29 @@ function ClinicalRecordsContent() {
         <Card className="lg:col-span-4">
           <CardHeader className="pb-3">
             <CardTitle className="text-sm">Patient Directory</CardTitle>
-            <div className="relative pt-1">
-              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-3.5" />
-              <Input
-                value={queryText}
-                onChange={(e) => setQueryText(e.target.value)}
-                placeholder="ID, name, owner, or chip..."
-                className="pl-8 h-9 text-xs"
-              />
+            <div className="flex gap-1.5 pt-1">
+              <div className="relative flex-1">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                <Input
+                  value={queryText}
+                  onChange={(e) => {
+                    setQueryText(e.target.value);
+                    if (!e.target.value) setLookupExact('');
+                  }}
+                  placeholder="ID, name, owner, or chip..."
+                  className="pl-8 h-9 text-xs"
+                />
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-9 text-xs shrink-0"
+                title="Exact Pet ID or Microchip walk-in lookup"
+                onClick={() => setLookupExact(queryText.trim())}
+              >
+                Lookup
+              </Button>
             </div>
           </CardHeader>
           <CardContent className="space-y-2 max-h-[520px] overflow-y-auto">
@@ -207,13 +232,65 @@ function ClinicalRecordsContent() {
                 </Card>
               )}
 
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-sm">
-                    Verified Clinical &amp; Vaccine History ({records.length})
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
+              <div className="flex gap-2 border-b border-slate-200 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('ledger')}
+                  className={cn(
+                    'px-3 py-2 flex items-center gap-1.5 cursor-pointer',
+                    activeTab === 'ledger'
+                      ? 'font-semibold text-emerald-700 border-b-2 border-emerald-600'
+                      : 'text-slate-500 hover:text-slate-800'
+                  )}
+                >
+                  <FileText className="h-3.5 w-3.5" /> Medical Ledger ({records.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('weights')}
+                  className={cn(
+                    'px-3 py-2 flex items-center gap-1.5 cursor-pointer',
+                    activeTab === 'weights'
+                      ? 'font-semibold text-emerald-700 border-b-2 border-emerald-600'
+                      : 'text-slate-500 hover:text-slate-800'
+                  )}
+                >
+                  <Scale className="h-3.5 w-3.5" /> Weight Tracking
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('history')}
+                  className={cn(
+                    'px-3 py-2 flex items-center gap-1.5 cursor-pointer',
+                    activeTab === 'history'
+                      ? 'font-semibold text-emerald-700 border-b-2 border-emerald-600'
+                      : 'text-slate-500 hover:text-slate-800'
+                  )}
+                >
+                  <History className="h-3.5 w-3.5" /> Record History
+                </button>
+              </div>
+
+              {activeTab === 'weights' ? (
+                <PetWeightHistory
+                  pet={pet}
+                  canRecord={user?.role === 'vet' || user?.role === 'staff' || user?.role === 'admin'}
+                  clinicId={user?.clinic_id ?? null}
+                />
+              ) : activeTab === 'history' ? (
+                <AuditHistoryPanel
+                  petId={pet.pet_id}
+                  title={`Patient Audit History — ${pet.name}`}
+                  subtitle="Chronological clinical & profile modification log."
+                />
+              ) : (
+                <Card>
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-sm">
+                      Verified Clinical &amp; Vaccine History ({records.length})
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
                   {recordsLoading ? (
                     <p className="text-xs text-slate-500 py-4 text-center">Loading ledger...</p>
                   ) : records.length === 0 ? (
@@ -295,8 +372,9 @@ function ClinicalRecordsContent() {
                       ))}
                     </div>
                   )}
-                </CardContent>
-              </Card>
+                  </CardContent>
+                </Card>
+              )}
             </>
           )}
         </div>

@@ -234,7 +234,7 @@ export async function createPetWeightRecord(
   }
 
   const assignedClinics = await getAssignedActiveClinicIds(db, actor);
-  let targetClinicId = params.clinic_id ?? actor.clinic_id ?? assignedClinics[0] ?? null;
+  const targetClinicId = params.clinic_id ?? actor.clinic_id ?? assignedClinics[0] ?? null;
 
   if (actor.role !== 'admin') {
     if (!targetClinicId || !assignedClinics.includes(Number(targetClinicId))) {

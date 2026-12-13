@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { forbiddenResponse, getSessionUser, unauthorizedResponse } from '@/lib/auth';
+import { recordAuditLog } from '@/lib/services/audit-log';
+import { userCanAccessPet } from '@/lib/services/clinic-access';
 import {
   IdentifierServiceError,
   syncLegacyMicrochipInputInTx,
 } from '@/lib/services/pet-identifiers';
-import { petSchema } from '@/lib/validations';
+import { extractZodFieldErrors, petSchema } from '@/lib/validations';
 import type { Pet } from '@/types';
 
 export async function GET(
@@ -38,6 +40,13 @@ export async function GET(
     return forbiddenResponse('You can only access your own pet profiles');
   }
 
+  if (user.role === 'vet' || user.role === 'staff') {
+    const canAccess = await userCanAccessPet(db, user, petId);
+    if (!canAccess) {
+      return forbiddenResponse('You can only view patients belonging to your assigned clinic(s)');
+    }
+  }
+
   return NextResponse.json(pet);
 }
 
@@ -50,10 +59,14 @@ export async function PATCH(
 
   const { id } = await context.params;
   const petId = Number(id);
+  if (!Number.isInteger(petId) || petId <= 0) {
+    return NextResponse.json({ message: 'Invalid pet ID' }, { status: 400 });
+  }
+
   const db = await getDb();
 
-  const existing = await db.get<{ owner_id: number }>(
-    'SELECT owner_id FROM pets WHERE pet_id = ?',
+  const existing = await db.get<Pet>(
+    'SELECT * FROM pets WHERE pet_id = ?',
     [petId]
   );
 
@@ -65,12 +78,22 @@ export async function PATCH(
     return forbiddenResponse('You can only edit your own pet profiles');
   }
 
+  if (user.role === 'vet' || user.role === 'staff') {
+    const canAccess = await userCanAccessPet(db, user, petId);
+    if (!canAccess) {
+      return forbiddenResponse('You can only edit patients belonging to your assigned clinic(s)');
+    }
+  }
+
   try {
     const body = await request.json();
     const parsed = petSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { message: parsed.error.issues[0]?.message || 'Invalid pet data' },
+        {
+          message: parsed.error.issues[0]?.message || 'Invalid pet data',
+          fieldErrors: extractZodFieldErrors(parsed.error),
+        },
         { status: 400 }
       );
     }
@@ -109,6 +132,33 @@ export async function PATCH(
         rawMicrochipInput: microchip_id,
         actor: user,
       });
+
+      await recordAuditLog(tx, {
+        recordType: 'pet',
+        recordId: petId,
+        action: 'pet_updated',
+        previousValue: {
+          name: existing.name,
+          species: existing.species,
+          breed: existing.breed,
+          sex: existing.sex,
+          date_of_birth: existing.date_of_birth,
+          current_weight_kg: existing.current_weight_kg ?? null,
+          allergies: existing.allergies ?? null,
+        },
+        newValue: {
+          name,
+          species,
+          breed,
+          sex,
+          date_of_birth,
+          current_weight_kg: current_weight_kg ?? null,
+          allergies: allergies || null,
+        },
+        actor: user,
+        clinicId: user.clinic_id ?? null,
+        petId,
+      });
     });
 
     const updated = await db.get<Pet>(
@@ -140,8 +190,8 @@ export async function DELETE(
   const petId = Number(id);
   const db = await getDb();
 
-  const existing = await db.get<{ owner_id: number }>(
-    'SELECT owner_id FROM pets WHERE pet_id = ?',
+  const existing = await db.get<Pet>(
+    'SELECT * FROM pets WHERE pet_id = ?',
     [petId]
   );
 
@@ -151,6 +201,13 @@ export async function DELETE(
 
   if (user.role === 'owner' && existing.owner_id !== user.user_id) {
     return forbiddenResponse('You can only delete your own pet profiles');
+  }
+
+  if (user.role === 'vet' || user.role === 'staff') {
+    const canAccess = await userCanAccessPet(db, user, petId);
+    if (!canAccess) {
+      return forbiddenResponse('You do not have permission to delete this pet');
+    }
   }
 
   const recordCount = await db.get<{ c: number | string }>(
@@ -168,6 +225,18 @@ export async function DELETE(
     );
   }
 
-  await db.run('DELETE FROM pets WHERE pet_id = ?', [petId]);
+  await db.transaction(async (tx) => {
+    await recordAuditLog(tx, {
+      recordType: 'pet',
+      recordId: petId,
+      action: 'pet_deleted',
+      previousValue: { name: existing.name, species: existing.species, breed: existing.breed },
+      actor: user,
+      clinicId: user.clinic_id ?? null,
+      petId: null,
+    });
+    await tx.run('DELETE FROM pets WHERE pet_id = ?', [petId]);
+  });
+
   return NextResponse.json({ success: true });
 }

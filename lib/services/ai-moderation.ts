@@ -7,7 +7,6 @@ import type {
   AiChatFlag,
   AiFlagCategory,
   AiFlagReview,
-  AiFlagReviewStatus,
   AiFlagSeverity,
   AiMonitoringSummary,
   ClinicalExtractionResult,

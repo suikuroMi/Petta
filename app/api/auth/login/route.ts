@@ -20,7 +20,7 @@ export async function POST(request: Request) {
     const normalizedEmail = parsed.data.email.toLowerCase();
     const db = await getDb();
 
-    const row = await db.get<User & { password_hash: string; is_active: number | null }>(
+    const row = await db.get<Omit<User, 'is_active'> & { password_hash: string; is_active: number | null }>(
       `SELECT u.user_id, u.full_name, u.email, u.password_hash, u.phone_number, u.role,
               u.clinic_id, c.clinic_name, u.license_number, u.specialization,
               u.is_active, u.staff_permissions, u.created_at

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { getDb } from '@/lib/db';
 import { forbiddenResponse, getSessionUser, unauthorizedResponse } from '@/lib/auth';
+import { GovernanceError, updateClinicWithAudit } from '@/lib/services/clinic-governance';
 
 export async function PATCH(
   request: Request,
@@ -14,22 +14,23 @@ export async function PATCH(
 
   const { id } = await context.params;
   const clinicId = Number(id);
-  const { verified } = await request.json();
-
-  const db = await getDb();
-  const existing = await db.get<{ clinic_id: number }>(
-    'SELECT clinic_id FROM clinics WHERE clinic_id = ?',
-    [clinicId]
-  );
-
-  if (!existing) {
-    return NextResponse.json({ message: 'Clinic not found' }, { status: 404 });
+  if (!Number.isInteger(clinicId) || clinicId <= 0) {
+    return NextResponse.json({ message: 'Invalid clinic ID' }, { status: 400 });
   }
 
-  await db.run('UPDATE clinics SET verified = ? WHERE clinic_id = ?', [
-    verified ? 1 : 0,
-    clinicId,
-  ]);
-
-  return NextResponse.json({ success: true, verified: Boolean(verified) });
+  try {
+    const { verified } = await request.json();
+    const updated = await updateClinicWithAudit(
+      clinicId,
+      { verified: Boolean(verified) },
+      user
+    );
+    return NextResponse.json({ success: true, verified: updated.verified, clinic: updated });
+  } catch (error) {
+    if (error instanceof GovernanceError) {
+      return NextResponse.json({ message: error.message }, { status: error.status });
+    }
+    console.error('Verify clinic error:', error);
+    return NextResponse.json({ message: 'Failed to update clinic verification' }, { status: 500 });
+  }
 }

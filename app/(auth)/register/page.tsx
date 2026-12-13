@@ -6,11 +6,12 @@ import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, getApiErrorMessage } from '@/lib/api';
 import { getHomeRouteForRole } from '@/lib/hooks/use-auth';
+import { extractZodFieldErrors, registerSchema } from '@/lib/validations';
 import type { Clinic, User } from '@/types';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FieldError, FieldLabel, fieldErrorClass } from '@/components/ui/field-label';
 import {
   Select,
   SelectContent,
@@ -30,6 +31,7 @@ export default function RegisterPage() {
   const [role, setRole] = useState<'owner' | 'vet' | 'staff'>('owner');
   const [clinicId, setClinicId] = useState<string>('');
   const [licenseNumber, setLicenseNumber] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const { data: clinics = [] } = useQuery<Clinic[]>({
@@ -66,6 +68,20 @@ export default function RegisterPage() {
   const handleRegister = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    setFieldErrors({});
+    const parsed = registerSchema.safeParse({
+      full_name: fullName,
+      email,
+      phone_number: phoneNumber || undefined,
+      password,
+      role,
+      clinic_id: role !== 'owner' && clinicId ? Number(clinicId) : undefined,
+      license_number: role === 'vet' ? licenseNumber || undefined : undefined,
+    });
+    if (!parsed.success) {
+      setFieldErrors(extractZodFieldErrors(parsed.error));
+      return;
+    }
     registerMutation.mutate();
   };
 
@@ -95,63 +111,67 @@ export default function RegisterPage() {
               </div>
             )}
 
-            <form onSubmit={handleRegister} className="space-y-3.5">
+            <form onSubmit={handleRegister} noValidate className="space-y-3.5">
               <div className="space-y-1.5">
-                <Label htmlFor="fullName" className="text-xs font-semibold text-slate-700">
-                  Full Name *
-                </Label>
+                <FieldLabel required htmlFor="fullName">
+                  Full Name
+                </FieldLabel>
                 <Input
                   id="fullName"
                   placeholder="e.g. Camille Santos"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  required
+                  className={fieldErrorClass(Boolean(fieldErrors.full_name))}
                 />
+                <FieldError message={fieldErrors.full_name} />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <Label htmlFor="email" className="text-xs font-semibold text-slate-700">
-                    Email *
-                  </Label>
+                  <FieldLabel required htmlFor="email">
+                    Email
+                  </FieldLabel>
                   <Input
                     id="email"
                     type="email"
                     placeholder="camille@example.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    required
+                    className={fieldErrorClass(Boolean(fieldErrors.email))}
                   />
+                  <FieldError message={fieldErrors.email} />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="phone" className="text-xs font-semibold text-slate-700">
+                  <FieldLabel optional htmlFor="phone">
                     Phone Number
-                  </Label>
+                  </FieldLabel>
                   <Input
                     id="phone"
-                    placeholder="+63 917..."
+                    placeholder="+63 917 555 0123"
                     value={phoneNumber}
                     onChange={(e) => setPhoneNumber(e.target.value)}
+                    className={fieldErrorClass(Boolean(fieldErrors.phone_number))}
                   />
+                  <FieldError message={fieldErrors.phone_number} />
                 </div>
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="password" className="text-xs font-semibold text-slate-700">
-                  Password (min 6 characters) *
-                </Label>
+                <FieldLabel required htmlFor="password">
+                  Password (min 6 characters)
+                </FieldLabel>
                 <Input
                   id="password"
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  required
-                  minLength={6}
+                  className={fieldErrorClass(Boolean(fieldErrors.password))}
                 />
+                <FieldError message={fieldErrors.password} />
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs font-semibold text-slate-700">Account Role</Label>
+                <FieldLabel required>Account Role</FieldLabel>
                 <Select
                   value={role}
                   onValueChange={(val: 'owner' | 'vet' | 'staff') => setRole(val)}
@@ -170,12 +190,12 @@ export default function RegisterPage() {
               {(role === 'vet' || role === 'staff') && (
                 <div className="space-y-3 p-3 bg-slate-50 border border-slate-200 rounded-lg">
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold text-slate-700">
+                    <FieldLabel required>
                       Assigned Veterinary Clinic
-                    </Label>
+                    </FieldLabel>
                     <Select value={clinicId} onValueChange={setClinicId}>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select clinic (defaults to first verified)" />
+                      <SelectTrigger className={fieldErrorClass(Boolean(fieldErrors.clinic_id))}>
+                        <SelectValue placeholder="Select active clinic..." />
                       </SelectTrigger>
                       <SelectContent>
                         {clinics.map((c) => (
@@ -185,19 +205,22 @@ export default function RegisterPage() {
                         ))}
                       </SelectContent>
                     </Select>
+                    <FieldError message={fieldErrors.clinic_id} />
                   </div>
 
                   {role === 'vet' && (
                     <div className="space-y-1.5">
-                      <Label htmlFor="license" className="text-xs font-semibold text-slate-700">
+                      <FieldLabel required htmlFor="license">
                         PRC Veterinary License #
-                      </Label>
+                      </FieldLabel>
                       <Input
                         id="license"
                         placeholder="e.g. PRC-DVM-004192"
                         value={licenseNumber}
                         onChange={(e) => setLicenseNumber(e.target.value)}
+                        className={fieldErrorClass(Boolean(fieldErrors.license_number))}
                       />
+                      <FieldError message={fieldErrors.license_number} />
                     </div>
                   )}
                 </div>

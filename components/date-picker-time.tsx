@@ -1,11 +1,13 @@
 'use client';
 
 import * as React from 'react';
+import { addMonths, format, startOfMonth, subMonths } from 'date-fns';
 import { Calendar } from '@/components/ui/calendar';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { ClinicSlotAvailability } from '@/types';
 import { formatDateDisplay } from '@/lib/format';
-import { CalendarDays, Clock, AlertCircle } from 'lucide-react';
+import { AlertCircle, CalendarDays, ChevronLeft, ChevronRight, Clock } from 'lucide-react';
 
 export type ClinicSlotItem = ClinicSlotAvailability;
 
@@ -32,6 +34,10 @@ export function DatePickerTime({
   dayOfWeek,
   isLoadingSlots = false,
 }: DatePickerTimeProps) {
+  const [visibleMonth, setVisibleMonth] = React.useState<Date>(
+    selectedDate ? startOfMonth(selectedDate) : startOfMonth(new Date())
+  );
+
   const morningSlots = slots.filter((s) => s.period === 'morning');
   const afternoonSlots = slots.filter((s) => s.period === 'afternoon');
 
@@ -90,10 +96,53 @@ export function DatePickerTime({
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-[clamp(1rem,3vw,1.5rem)] items-start w-full">
-      {/* Mini Interactive Calendar */}
+      {/* Mini Interactive Calendar with Prev/Next Month & Today Controls */}
       <div className="w-full border border-slate-200 rounded-xl p-[clamp(0.5rem,2vw,0.875rem)] bg-slate-50/70 flex flex-col items-center overflow-x-auto">
+        <div className="w-full flex items-center justify-between gap-2 pb-2 mb-1 border-b border-slate-200">
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 w-7 p-0 bg-white"
+              aria-label="Previous Month"
+              onClick={() => setVisibleMonth((m) => subMonths(m, 1))}
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 w-7 p-0 bg-white"
+              aria-label="Next Month"
+              onClick={() => setVisibleMonth((m) => addMonths(m, 1))}
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+          <span className="text-xs font-bold text-slate-800">
+            {format(visibleMonth, 'MMMM yyyy')}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 text-[11px] px-2 bg-white"
+            onClick={() => {
+              const today = new Date();
+              setVisibleMonth(startOfMonth(today));
+              onDateChange(today);
+            }}
+          >
+            Today
+          </Button>
+        </div>
+
         <Calendar
           mode="single"
+          month={visibleMonth}
+          onMonthChange={setVisibleMonth}
           selected={selectedDate}
           onSelect={onDateChange}
           disabled={(date) => date < new Date(new Date().setHours(0, 0, 0, 0))}

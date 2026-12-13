@@ -6,10 +6,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { getInitials } from '@/lib/format';
 import { useAuth, useLogout } from '@/lib/hooks/use-auth';
-import type { ReminderNotification } from '@/types';
+import type { AlertNotification, ReminderNotification } from '@/types';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
-import { Bell, LogOut, PawPrint, Shield } from 'lucide-react';
+import { AlertTriangle, Bell, LogOut, PawPrint, Shield } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface NavLinkItem {
@@ -37,6 +37,17 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
     enabled: !!user,
   });
 
+  const { data: openAlerts = [] } = useQuery<AlertNotification[]>({
+    queryKey: ['open-alerts-bell', user?.user_id],
+    queryFn: async () => {
+      const res = await api.get<AlertNotification[]>('/alerts', {
+        params: { status: 'open', limit: 15 },
+      });
+      return res.data;
+    },
+    enabled: !!user,
+  });
+
   const markReadMutation = useMutation({
     mutationFn: async (notificationId?: number) => {
       await api.patch('/notifications', notificationId ? { notification_id: notificationId } : {});
@@ -46,7 +57,28 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
     },
   });
 
+  const ackAlertMutation = useMutation({
+    mutationFn: async (alertId: number) => {
+      await api.patch(`/alerts/${alertId}`, { action: 'acknowledge' });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['open-alerts-bell'] });
+      queryClient.invalidateQueries({ queryKey: ['alerts'] });
+    },
+  });
+
   const unreadCount = notifications.filter((n) => !n.is_read).length;
+  const criticalOrHighAlerts = openAlerts.filter(
+    (a) => a.severity === 'critical' || a.severity === 'high'
+  );
+  const totalBadgeCount = unreadCount + openAlerts.length;
+  const hasCriticalAlert = criticalOrHighAlerts.length > 0;
+  const alertsHref =
+    user?.role === 'admin'
+      ? '/ai-monitoring'
+      : user?.role === 'vet' || user?.role === 'staff'
+      ? '/alerts'
+      : '/appointments';
 
   return (
     <>
@@ -66,7 +98,7 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
             </span>
           )}
 
-          <nav className="hidden md:flex items-center gap-5 text-sm font-medium">
+          <nav className="hidden md:flex items-center gap-4 lg:gap-5 text-sm font-medium">
             {navItems.map((item) => {
               const active =
                 pathname === item.href ||
@@ -78,7 +110,7 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
                   key={item.href}
                   href={item.href}
                   className={cn(
-                    'py-1 border-b-2 transition-all hover:text-emerald-600',
+                    'py-1 border-b-2 transition-all hover:text-emerald-600 whitespace-nowrap',
                     active
                       ? 'border-emerald-600 text-emerald-600 font-semibold'
                       : 'border-transparent text-slate-600'
@@ -98,24 +130,34 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
                 <PopoverTrigger asChild>
                   <button
                     type="button"
-                    className="relative p-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600 cursor-pointer"
+                    className={cn(
+                      'relative p-2 rounded-lg border hover:bg-slate-50 cursor-pointer',
+                      hasCriticalAlert
+                        ? 'border-red-300 bg-red-50/70 text-red-700'
+                        : 'border-slate-200 text-slate-600'
+                    )}
                     aria-label="Reminders and Notifications"
                   >
                     <Bell className="h-4 w-4" />
-                    {unreadCount > 0 && (
-                      <span className="absolute -top-1 -right-1 h-4 min-w-4 px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center">
-                        {unreadCount}
+                    {totalBadgeCount > 0 && (
+                      <span
+                        className={cn(
+                          'absolute -top-1 -right-1 h-4 min-w-4 px-1 rounded-full text-white text-[10px] font-bold flex items-center justify-center',
+                          hasCriticalAlert ? 'bg-red-600' : 'bg-amber-500'
+                        )}
+                      >
+                        {totalBadgeCount}
                       </span>
                     )}
                   </button>
                 </PopoverTrigger>
                 <PopoverContent
                   align="end"
-                  className="w-[min(20rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] p-0 overflow-hidden bg-white/95 backdrop-blur-md shadow-xl border-slate-200"
+                  className="w-[min(22rem,calc(100vw-1.5rem))] max-w-[calc(100vw-1.5rem)] p-0 overflow-hidden bg-white/95 backdrop-blur-md shadow-xl border-slate-200"
                 >
                   <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-slate-100 bg-white sticky top-0 z-10">
                     <span className="text-xs font-bold text-slate-900">
-                      Reminders &amp; Alerts ({unreadCount} unread)
+                      Alerts &amp; Reminders ({totalBadgeCount})
                     </span>
                     {unreadCount > 0 && (
                       <button
@@ -123,14 +165,53 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
                         onClick={() => markReadMutation.mutate(undefined)}
                         className="text-[11px] font-semibold text-emerald-600 hover:underline cursor-pointer"
                       >
-                        Mark all read
+                        Mark reminders read
                       </button>
                     )}
                   </div>
-                  <div className="max-h-[min(18rem,45dvh)] overflow-y-auto divide-y divide-slate-100 bg-white">
-                    {notifications.length === 0 ? (
+                  <div className="max-h-[min(22rem,55dvh)] overflow-y-auto divide-y divide-slate-100 bg-white">
+                    {/* Pinned Priority Urgent Alerts (never hidden by low-priority reminders) */}
+                    {openAlerts.length > 0 && (
+                      <div className="bg-red-50/50 divide-y divide-red-100">
+                        <div className="px-3.5 py-1.5 flex items-center justify-between bg-red-100/70">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-red-800 flex items-center gap-1">
+                            <AlertTriangle className="h-3 w-3" /> Urgent Alerts ({openAlerts.length})
+                          </span>
+                          <Link
+                            href={alertsHref}
+                            className="text-[10px] font-bold text-red-700 hover:underline"
+                          >
+                            Open Center →
+                          </Link>
+                        </div>
+                        {openAlerts.slice(0, 5).map((alert) => (
+                          <div key={alert.alert_id} className="p-3 text-xs space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-red-900">{alert.title}</span>
+                              <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-red-600 text-white shrink-0">
+                                {alert.severity}
+                              </span>
+                            </div>
+                            <p className="text-red-800/90 leading-relaxed line-clamp-2">
+                              {alert.message}
+                            </p>
+                            {user.role !== 'owner' && (
+                              <button
+                                type="button"
+                                onClick={() => ackAlertMutation.mutate(alert.alert_id)}
+                                className="text-[10px] font-semibold text-red-700 hover:underline cursor-pointer"
+                              >
+                                Acknowledge
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {notifications.length === 0 && openAlerts.length === 0 ? (
                       <p className="p-4 text-xs text-slate-500 text-center">
-                        No active reminders right now.
+                        No active alerts or reminders right now.
                       </p>
                     ) : (
                       notifications.map((n) => (
@@ -210,7 +291,7 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
         </div>
       </header>
 
-      <nav className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 flex items-center justify-around py-[clamp(0.375rem,1vh,0.625rem)] px-1 w-full max-w-[100vw] shadow-lg">
+      <nav className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 flex items-center justify-around py-[clamp(0.375rem,1vh,0.625rem)] px-1 w-full max-w-[100vw] shadow-lg overflow-x-auto">
         {navItems.map((item) => {
           const active =
             pathname === item.href ||
@@ -222,12 +303,12 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
               key={item.href}
               href={item.href}
               className={cn(
-                'flex flex-col items-center gap-0.5 text-[11px] font-medium px-2 py-0.5 border-b-2 transition-all',
+                'flex flex-col items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 border-b-2 transition-all shrink-0',
                 active ? 'text-emerald-600 font-bold border-emerald-600' : 'text-slate-500 border-transparent'
               )}
             >
               {portalTag ? <Shield className="h-4 w-4" /> : <PawPrint className="h-4 w-4" />}
-              <span className="truncate max-w-[74px]">{item.label}</span>
+              <span className="truncate max-w-[68px]">{item.label}</span>
             </Link>
           );
         })}

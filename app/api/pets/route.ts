@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { getSessionUser, unauthorizedResponse } from '@/lib/auth';
+import { recordAuditLog } from '@/lib/services/audit-log';
+import { getAssignedActiveClinicIds } from '@/lib/services/clinic-access';
 import {
   IdentifierServiceError,
   syncLegacyMicrochipInputInTx,
 } from '@/lib/services/pet-identifiers';
-import { petSchema } from '@/lib/validations';
+import { extractZodFieldErrors, petSchema } from '@/lib/validations';
 import type { Pet } from '@/types';
 
 export async function GET(request: Request) {
@@ -14,6 +16,7 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const q = (searchParams.get('q') || '').trim().toLowerCase();
+  const lookup = (searchParams.get('lookup') || '').trim();
   const db = await getDb();
 
   let rows: Pet[];
@@ -27,12 +30,51 @@ export async function GET(request: Request) {
        ORDER BY p.pet_id DESC`,
       [user.user_id]
     );
-  } else {
+  } else if (user.role === 'admin') {
     rows = await db.all<Pet>(
       `SELECT p.*, u.full_name as owner_name, u.phone_number as owner_phone
        FROM pets p
        JOIN users u ON u.user_id = p.owner_id
        ORDER BY p.pet_id DESC`
+    );
+  } else {
+    // Clinic personnel (`vet`, `staff`): scoped strictly to pets in their assigned active clinics,
+    // with optional exact Pet ID or microchip lookup for walk-in intake.
+    if (lookup) {
+      const compactChip = lookup.replace(/[\s-]+/g, '').toLowerCase();
+      const numericId = Number(lookup);
+      const exactRows = await db.all<Pet>(
+        `SELECT DISTINCT p.*, u.full_name as owner_name, u.phone_number as owner_phone
+         FROM pets p
+         JOIN users u ON u.user_id = p.owner_id
+         LEFT JOIN pet_identifiers pi ON pi.pet_id = p.pet_id AND pi.status = 'active'
+         WHERE p.pet_id = ?
+            OR LOWER(REPLACE(REPLACE(COALESCE(p.microchip_id, ''), '-', ''), ' ', '')) = ?
+            OR LOWER(COALESCE(pi.identifier_value, '')) = ?
+         ORDER BY p.pet_id DESC`,
+        [Number.isInteger(numericId) && numericId > 0 ? numericId : -1, compactChip, compactChip]
+      );
+      return NextResponse.json(exactRows);
+    }
+
+    const clinicIds = await getAssignedActiveClinicIds(db, user);
+    if (clinicIds.length === 0) {
+      return NextResponse.json([]);
+    }
+    const placeholders = clinicIds.map(() => '?').join(', ');
+    rows = await db.all<Pet>(
+      `SELECT DISTINCT p.*, u.full_name as owner_name, u.phone_number as owner_phone
+       FROM pets p
+       JOIN users u ON u.user_id = p.owner_id
+       WHERE p.pet_id IN (
+         SELECT pet_id FROM appointments WHERE clinic_id IN (${placeholders})
+         UNION
+         SELECT pet_id FROM medical_records WHERE clinic_id IN (${placeholders})
+         UNION
+         SELECT pet_id FROM pet_weight_records WHERE clinic_id IN (${placeholders})
+       )
+       ORDER BY p.pet_id DESC`,
+      [...clinicIds, ...clinicIds, ...clinicIds]
     );
   }
 
@@ -60,7 +102,10 @@ export async function POST(request: Request) {
 
     if (!parsed.success) {
       return NextResponse.json(
-        { message: parsed.error.issues[0]?.message || 'Invalid pet details' },
+        {
+          message: parsed.error.issues[0]?.message || 'Invalid pet details',
+          fieldErrors: extractZodFieldErrors(parsed.error),
+        },
         { status: 400 }
       );
     }
@@ -109,6 +154,24 @@ export async function POST(request: Request) {
           actor: user,
         });
       }
+
+      await recordAuditLog(tx, {
+        recordType: 'pet',
+        recordId: res.lastInsertRowid,
+        action: 'pet_registered',
+        newValue: {
+          name,
+          species,
+          breed,
+          sex,
+          date_of_birth,
+          current_weight_kg: current_weight_kg ?? null,
+          allergies: allergies || null,
+        },
+        actor: user,
+        clinicId: user.clinic_id ?? null,
+        petId: res.lastInsertRowid,
+      });
 
       return res.lastInsertRowid;
     });

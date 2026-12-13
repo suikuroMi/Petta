@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
-import { getDb } from '@/lib/db';
+import { getDb, type SqlParam } from '@/lib/db';
 import { forbiddenResponse, getSessionUser, hasRole, unauthorizedResponse } from '@/lib/auth';
+import { getAssignedActiveClinicIds } from '@/lib/services/clinic-access';
 import { formatLocalDate, getDayOfWeekFromDate } from '@/lib/slots';
 
 export async function GET(request: Request) {
@@ -13,13 +14,63 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const dateFilter = searchParams.get('date');
+  const monthFilter = searchParams.get('month');
+  const clinicParam = searchParams.get('clinic_id');
   const statusFilter = searchParams.get('status') || 'all';
   const query = (searchParams.get('q') || '').trim().toLowerCase();
 
-  const clinicId = user.clinic_id || 1;
+  const db = await getDb();
+  const assignedClinicIds = await getAssignedActiveClinicIds(db, user);
+
+  if (user.role !== 'admin' && assignedClinicIds.length === 0) {
+    return NextResponse.json({
+      appointments: [],
+      metrics: {
+        today: formatLocalDate(new Date()),
+        total_today: 0,
+        completed_today: 0,
+        scheduled_today: 0,
+        cancelled_today: 0,
+        pending_triage: 0,
+        capacity_pct: 0,
+        max_per_slot: 3,
+      },
+    });
+  }
+
+  const requestedClinicId =
+    clinicParam && Number.isInteger(Number(clinicParam)) ? Number(clinicParam) : null;
+
+  const scopedClinicIds =
+    user.role === 'admin'
+      ? requestedClinicId
+        ? [requestedClinicId]
+        : []
+      : requestedClinicId && assignedClinicIds.includes(requestedClinicId)
+      ? [requestedClinicId]
+      : assignedClinicIds;
+
   const today = formatLocalDate(new Date());
   const targetDate = dateFilter && dateFilter !== 'all' ? dateFilter : today;
-  const db = await getDb();
+
+  const whereClauses: string[] = [];
+  const params: SqlParam[] = [];
+
+  if (scopedClinicIds.length > 0) {
+    const placeholders = scopedClinicIds.map(() => '?').join(', ');
+    whereClauses.push(`a.clinic_id IN (${placeholders})`);
+    params.push(...scopedClinicIds);
+  }
+
+  if (monthFilter && /^\d{4}-\d{2}$/.test(monthFilter)) {
+    whereClauses.push(`a.schedule_date LIKE ?`);
+    params.push(`${monthFilter}-%`);
+  } else if (dateFilter !== 'all') {
+    whereClauses.push(`a.schedule_date = ?`);
+    params.push(targetDate);
+  }
+
+  const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
 
   let appointments = await db.all<Record<string, unknown>>(
     `SELECT
@@ -33,10 +84,9 @@ export async function GET(request: Request) {
      JOIN users o ON o.user_id = a.owner_id
      JOIN clinics c ON c.clinic_id = a.clinic_id
      LEFT JOIN users v ON v.user_id = a.attending_vet_id
-     WHERE (? = 'admin' OR a.clinic_id = ?)
-       AND (? = 'all' OR a.schedule_date = ?)
+     ${whereSql}
      ORDER BY a.schedule_date ASC, a.time_slot ASC`,
-    [user.role, clinicId, dateFilter === 'all' ? 'all' : 'exact', targetDate]
+    params
   );
 
   if (statusFilter !== 'all') {
@@ -49,16 +99,22 @@ export async function GET(request: Request) {
         String(a.pet_name || '').toLowerCase().includes(query) ||
         String(a.owner_name || '').toLowerCase().includes(query) ||
         String(a.service_type || '').toLowerCase().includes(query) ||
+        String(a.vet_name || '').toLowerCase().includes(query) ||
         String(a.appt_id).includes(query)
     );
   }
 
+  const metricClinicClause =
+    scopedClinicIds.length > 0
+      ? `clinic_id IN (${scopedClinicIds.map(() => '?').join(', ')}) AND `
+      : '';
+
   const todayRows = await db.all<{ status: string; cnt: number | string }>(
     `SELECT status, COUNT(*) as cnt
      FROM appointments
-     WHERE (? = 'admin' OR clinic_id = ?) AND schedule_date = ?
+     WHERE ${metricClinicClause}schedule_date = ?
      GROUP BY status`,
-    [user.role, clinicId, today]
+    [...scopedClinicIds, today]
   );
 
   const statusMap = new Map(todayRows.map((r) => [r.status, Number(r.cnt)]));
@@ -67,8 +123,8 @@ export async function GET(request: Request) {
 
   const pendingRow = await db.get<{ cnt: number | string }>(
     `SELECT COUNT(*) as cnt FROM appointments
-     WHERE (? = 'admin' OR clinic_id = ?) AND status = 'Pending'`,
-    [user.role, clinicId]
+     WHERE ${metricClinicClause}status = 'Pending'`,
+    [...scopedClinicIds]
   );
   const pendingTriage = Number(pendingRow?.cnt ?? 0);
 
@@ -77,6 +133,7 @@ export async function GET(request: Request) {
     0
   );
 
+  const primaryClinicId = scopedClinicIds[0] || user.clinic_id || 1;
   const dayOfWeek = getDayOfWeekFromDate(today);
   const clinicSched = await db.get<{
     default_max_per_slot: number;
@@ -87,7 +144,7 @@ export async function GET(request: Request) {
      FROM clinics c
      LEFT JOIN clinic_schedules cs ON cs.clinic_id = c.clinic_id AND cs.day_of_week = ?
      WHERE c.clinic_id = ?`,
-    [dayOfWeek, clinicId]
+    [dayOfWeek, primaryClinicId]
   );
 
   const maxPerSlot = clinicSched?.max_slots_per_hour || clinicSched?.default_max_per_slot || 3;

@@ -2,12 +2,13 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { format } from 'date-fns';
+import { format, startOfMonth } from 'date-fns';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, getApiErrorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/hooks/use-auth';
 import { formatDateDisplay, formatTimeDisplay } from '@/lib/format';
 import type {
+  AlertNotification,
   Appointment,
   AppointmentStatus,
   ClinicSlotAvailability,
@@ -15,6 +16,7 @@ import type {
   SharedChatSummary,
 } from '@/types';
 import { AppointmentStatusBadge } from '@/components/status-badge';
+import { AppointmentCalendarView } from '@/components/appointment-calendar-view';
 import { AppendRecordModal } from '@/components/append-record-modal';
 import { DatePickerTime } from '@/components/date-picker-time';
 import { Button } from '@/components/ui/button';
@@ -33,7 +35,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { AlertCircle, Plus, CalendarPlus, Search, ClipboardList, Sparkles, Forward } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Plus, CalendarPlus, Search, ClipboardList, Sparkles, Forward, List, CalendarDays, Stethoscope } from 'lucide-react';
+import { cn } from '@/lib/utils';
 
 interface ClinicQueuePayload {
   appointments: Appointment[];
@@ -57,6 +60,8 @@ export default function ClinicDashboard() {
   const [dateFilter, setDateFilter] = useState<string>(todayStr);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
+  const [calendarMonth, setCalendarMonth] = useState<Date>(startOfMonth(new Date()));
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Append Record modal state
@@ -82,18 +87,36 @@ export default function ClinicDashboard() {
 
   const clinicId = user?.clinic_id || 1;
 
+  const monthStr = format(calendarMonth, 'yyyy-MM');
+
   const { data, isLoading } = useQuery<ClinicQueuePayload>({
-    queryKey: ['clinic-appointments', dateFilter, statusFilter, searchQuery],
+    queryKey: ['clinic-appointments', viewMode, monthStr, dateFilter, statusFilter, searchQuery],
     queryFn: async () => {
       const res = await api.get<ClinicQueuePayload>('/clinic/appointments', {
         params: {
-          date: dateFilter || 'all',
+          ...(viewMode === 'calendar'
+            ? { month: monthStr }
+            : { date: dateFilter || 'all' }),
           status: statusFilter,
           q: searchQuery || undefined,
         },
       });
       return res.data;
     },
+  });
+
+  const { data: urgentAlerts = [] } = useQuery<AlertNotification[]>({
+    queryKey: ['clinic-dashboard-urgent-alerts'],
+    queryFn: async () =>
+      (await api.get<AlertNotification[]>('/alerts', { params: { status: 'open', limit: 5 } }))
+        .data,
+  });
+
+  const { data: clinicVets = [] } = useQuery<Array<{ user_id: number; full_name: string }>>({
+    queryKey: ['clinic-vets', clinicId],
+    queryFn: async () =>
+      (await api.get<Array<{ user_id: number; full_name: string }>>(`/clinics/${clinicId}/vets`))
+        .data,
   });
 
   const { data: allPets = [] } = useQuery<Pet[]>({
@@ -202,6 +225,16 @@ export default function ClinicDashboard() {
     },
   });
 
+  const handleAssignVet = async (apptId: number, vetId: number | null) => {
+    try {
+      setActionError(null);
+      await api.patch(`/appointments/${apptId}/assign-vet`, { attending_vet_id: vetId });
+      queryClient.invalidateQueries({ queryKey: ['clinic-appointments'] });
+    } catch (err) {
+      setActionError(getApiErrorMessage(err, 'Could not assign veterinarian'));
+    }
+  };
+
   const openConsultationModal = async (appt: Appointment) => {
     if (appt.status === 'Confirmed' || appt.status === 'Checked-In') {
       await updateStatusMutation.mutateAsync({
@@ -229,8 +262,33 @@ export default function ClinicDashboard() {
   const appointments = data?.appointments || [];
   const isVet = user?.role === 'vet';
 
+  const criticalOrHighAlerts = urgentAlerts.filter(
+    (a) => a.severity === 'critical' || a.severity === 'high'
+  );
+
   return (
     <div className="w-full max-w-6xl mx-auto px-[clamp(0.75rem,3vw,1.5rem)] py-[clamp(1rem,2.5vh,1.75rem)] space-y-[clamp(1rem,2.5vh,1.5rem)] overflow-x-hidden">
+      {/* Pinned Critical & High-Severity Alerts Strip */}
+      {criticalOrHighAlerts.length > 0 && (
+        <div className="p-3.5 bg-red-50 border border-red-300 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-red-900">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">
+                {criticalOrHighAlerts.length} Urgent Clinic Alert
+                {criticalOrHighAlerts.length === 1 ? '' : 's'} Requiring Attention
+              </p>
+              <p className="text-red-800">{criticalOrHighAlerts[0].title}</p>
+            </div>
+          </div>
+          <Link href="/alerts" className="shrink-0">
+            <Button size="sm" variant="destructive">
+              Review Urgent Alerts →
+            </Button>
+          </Link>
+        </div>
+      )}
+
       {/* Metric Cards / Capacity Management */}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 md:gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
@@ -278,6 +336,29 @@ export default function ClinicDashboard() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={cn(
+                'px-2.5 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer',
+                viewMode === 'list' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-50'
+              )}
+            >
+              <List className="h-3.5 w-3.5" /> List
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('calendar')}
+              className={cn(
+                'px-2.5 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer',
+                viewMode === 'calendar' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-50'
+              )}
+            >
+              <CalendarDays className="h-3.5 w-3.5" /> Calendar
+            </button>
+          </div>
+
           <div className="relative flex-1 sm:w-52">
             <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2.5" />
             <Input
@@ -383,9 +464,26 @@ export default function ClinicDashboard() {
         </div>
       )}
 
-      {/* Queue Cards */}
+      {/* Queue Cards or Calendar View */}
       {isLoading ? (
         <div className="py-12 text-center text-xs text-slate-500">Loading patient queue...</div>
+      ) : viewMode === 'calendar' ? (
+        <AppointmentCalendarView
+          appointments={appointments}
+          monthDate={calendarMonth}
+          onMonthChange={setCalendarMonth}
+          canManageClinic
+          onAssignVet={handleAssignVet}
+          onReschedule={(appt) => {
+            setRescheduleTarget(appt);
+            setRescheduleDateObj(undefined);
+            setRescheduleDateStr('');
+            setRescheduleTime('');
+          }}
+          onCancel={(appt) =>
+            updateStatusMutation.mutate({ appt_id: appt.appt_id, status: 'Cancelled' })
+          }
+        />
       ) : appointments.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2">
           <p className="text-sm font-bold text-slate-900">No appointments match this filter</p>
@@ -423,6 +521,11 @@ export default function ClinicDashboard() {
                     Owner: {appt.owner_name}
                     {appt.owner_phone ? ` (${appt.owner_phone})` : ''} • Service:{' '}
                     <span className="font-medium text-slate-700">{appt.service_type}</span>
+                    {' • '}
+                    <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
+                      <Stethoscope className="h-3 w-3" />
+                      {appt.vet_name || 'Vet Unassigned'}
+                    </span>
                   </p>
                   {appt.chief_complaint && (
                     <div
@@ -452,6 +555,27 @@ export default function ClinicDashboard() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end border-t md:border-none pt-2 md:pt-0">
+                {appt.status !== 'Completed' && appt.status !== 'Cancelled' && clinicVets.length > 0 && (
+                  <Select
+                    value={appt.attending_vet_id ? String(appt.attending_vet_id) : 'unassigned'}
+                    onValueChange={(val) =>
+                      handleAssignVet(appt.appt_id, val === 'unassigned' ? null : Number(val))
+                    }
+                  >
+                    <SelectTrigger className="h-8 w-40 text-[11px] bg-white">
+                      <SelectValue placeholder="Assign Vet" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="unassigned">Unassigned Vet</SelectItem>
+                      {clinicVets.map((v) => (
+                        <SelectItem key={v.user_id} value={String(v.user_id)}>
+                          {v.full_name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+
                 {appt.status === 'Pending' && (
                   <>
                     <Button

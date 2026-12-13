@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSessionUser, unauthorizedResponse } from '@/lib/auth';
-import { appointmentRescheduleSchema } from '@/lib/validations';
+import { appointmentRescheduleSchema, extractZodFieldErrors } from '@/lib/validations';
 import {
   AppointmentConflictError,
   rescheduleTransactionalAppointment,
@@ -24,7 +24,10 @@ export async function PATCH(
     const parsed = appointmentRescheduleSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { message: parsed.error.issues[0]?.message || 'Invalid schedule details' },
+        {
+          message: parsed.error.issues[0]?.message || 'Invalid schedule details',
+          fieldErrors: extractZodFieldErrors(parsed.error),
+        },
         { status: 400 }
       );
     }
