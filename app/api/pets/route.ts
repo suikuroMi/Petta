@@ -38,8 +38,13 @@ export async function GET(request: Request) {
        ORDER BY p.pet_id DESC`
     );
   } else {
-    // Clinic personnel (`vet`, `staff`): scoped strictly to pets in their assigned active clinics,
-    // with optional exact Pet ID or microchip lookup for walk-in intake.
+    // Clinic personnel (`vet`, `staff`): require at least one active clinic assignment before lookup or roster queries.
+    const clinicIds = await getAssignedActiveClinicIds(db, user);
+    if (clinicIds.length === 0) {
+      return NextResponse.json([]);
+    }
+
+    // Optional exact Pet ID or microchip lookup for walk-in intake at an assigned clinic.
     if (lookup) {
       const compactChip = lookup.replace(/[\s-]+/g, '').toLowerCase();
       const numericId = Number(lookup);
@@ -57,10 +62,6 @@ export async function GET(request: Request) {
       return NextResponse.json(exactRows);
     }
 
-    const clinicIds = await getAssignedActiveClinicIds(db, user);
-    if (clinicIds.length === 0) {
-      return NextResponse.json([]);
-    }
     const placeholders = clinicIds.map(() => '?').join(', ');
     rows = await db.all<Pet>(
       `SELECT DISTINCT p.*, u.full_name as owner_name, u.phone_number as owner_phone

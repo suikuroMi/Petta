@@ -53,32 +53,13 @@ function isNotFutureDate(dateStr: string): boolean {
   return parsed <= todayMidnight;
 }
 
-export const registerSchema = z
-  .object({
-    full_name: z.string().trim().min(2, 'Full name is required (at least 2 characters)'),
-    email: z.string().trim().email('Valid email address is required'),
-    password: z.string().min(6, 'Password must be at least 6 characters'),
-    phone_number: optionalPhoneSchema,
-    role: z.enum(['owner', 'vet', 'staff']).default('owner'),
-    clinic_id: z.coerce.number().int().positive().optional().nullable(),
-    license_number: z.string().trim().optional(),
-  })
-  .superRefine((data, ctx) => {
-    if ((data.role === 'vet' || data.role === 'staff') && !data.clinic_id) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Assigned clinic is required for clinic staff and veterinarians',
-        path: ['clinic_id'],
-      });
-    }
-    if (data.role === 'vet' && !data.license_number) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'PRC / Veterinary license number is required for veterinarians',
-        path: ['license_number'],
-      });
-    }
-  });
+export const registerSchema = z.object({
+  full_name: z.string().trim().min(2, 'Full name is required (at least 2 characters)'),
+  email: z.string().trim().email('Valid email address is required'),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+  phone_number: optionalPhoneSchema,
+  role: z.enum(['owner']).default('owner'),
+});
 
 export const loginSchema = z.object({
   email: z.string().trim().email('Valid email address is required'),
@@ -230,13 +211,18 @@ export const appointmentVetAssignSchema = z.object({
   attending_vet_id: z.coerce.number().int().positive().nullable(),
 });
 
-export const scheduleDaySchema = z.object({
-  day_of_week: z.enum(DAYS_OF_WEEK),
-  is_open: z.boolean(),
-  open_time: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Format must be HH:MM'),
-  close_time: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Format must be HH:MM'),
-  max_slots_per_hour: z.coerce.number().int().min(1, 'At least 1 slot per hour').max(30),
-});
+export const scheduleDaySchema = z
+  .object({
+    day_of_week: z.enum(DAYS_OF_WEEK),
+    is_open: z.boolean(),
+    open_time: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Format must be HH:MM'),
+    close_time: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Format must be HH:MM'),
+    max_slots_per_hour: z.coerce.number().int().min(1, 'At least 1 slot per hour').max(30),
+  })
+  .refine((d) => !d.is_open || d.open_time < d.close_time, {
+    message: 'Closing time must be after opening time',
+    path: ['close_time'],
+  });
 
 export const clinicConfigUpdateSchema = z.object({
   slot_duration_minutes: z.coerce.number().int().refine((v) => [30, 45, 60].includes(v), {

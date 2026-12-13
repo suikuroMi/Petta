@@ -3,23 +3,16 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, getApiErrorMessage } from '@/lib/api';
 import { getHomeRouteForRole } from '@/lib/hooks/use-auth';
 import { extractZodFieldErrors, registerSchema } from '@/lib/validations';
-import type { Clinic, User } from '@/types';
+import type { User } from '@/types';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FieldError, FieldLabel, fieldErrorClass } from '@/components/ui/field-label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { AlertCircle, ArrowLeft, PawPrint } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Info, PawPrint } from 'lucide-react';
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -28,19 +21,8 @@ export default function RegisterPage() {
   const [email, setEmail] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState<'owner' | 'vet' | 'staff'>('owner');
-  const [clinicId, setClinicId] = useState<string>('');
-  const [licenseNumber, setLicenseNumber] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  const { data: clinics = [] } = useQuery<Clinic[]>({
-    queryKey: ['public-clinics'],
-    queryFn: async () => {
-      const res = await api.get<Clinic[]>('/clinics');
-      return res.data;
-    },
-  });
 
   const registerMutation = useMutation({
     mutationFn: async () => {
@@ -49,9 +31,7 @@ export default function RegisterPage() {
         email,
         phone_number: phoneNumber || undefined,
         password,
-        role,
-        clinic_id: role !== 'owner' && clinicId ? Number(clinicId) : undefined,
-        license_number: role === 'vet' ? licenseNumber || undefined : undefined,
+        role: 'owner',
       });
       return res.data;
     },
@@ -74,9 +54,7 @@ export default function RegisterPage() {
       email,
       phone_number: phoneNumber || undefined,
       password,
-      role,
-      clinic_id: role !== 'owner' && clinicId ? Number(clinicId) : undefined,
-      license_number: role === 'vet' ? licenseNumber || undefined : undefined,
+      role: 'owner',
     });
     if (!parsed.success) {
       setFieldErrors(extractZodFieldErrors(parsed.error));
@@ -101,9 +79,9 @@ export default function RegisterPage() {
               <PawPrint className="h-6 w-6 text-emerald-600 shrink-0" aria-hidden="true" />
               <span>Petta</span>
             </div>
-            <CardTitle className="text-xl">Create Petta Account</CardTitle>
+            <CardTitle className="text-xl">Create Pet Owner Account</CardTitle>
             <p className="text-xs text-slate-500">
-              Register as a pet owner or partner clinic staff/veterinarian
+              Register as a pet owner to manage pets, health ledgers, and appointments
             </p>
           </CardHeader>
           <CardContent>
@@ -173,61 +151,13 @@ export default function RegisterPage() {
                 <FieldError message={fieldErrors.password} />
               </div>
 
-              <div className="space-y-1.5">
-                <FieldLabel required>Account Role</FieldLabel>
-                <Select
-                  value={role}
-                  onValueChange={(val: 'owner' | 'vet' | 'staff') => setRole(val)}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="owner">Pet Owner</SelectItem>
-                    <SelectItem value="vet">Attending Veterinarian</SelectItem>
-                    <SelectItem value="staff">Clinic Staff / Receptionist</SelectItem>
-                  </SelectContent>
-                </Select>
+              <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] text-slate-600 flex items-start gap-2">
+                <Info className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                <span>
+                  Clinic staff and veterinarian accounts are provisioned and clinic-assigned by a
+                  System Administrator.
+                </span>
               </div>
-
-              {(role === 'vet' || role === 'staff') && (
-                <div className="space-y-3 p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                  <div className="space-y-1.5">
-                    <FieldLabel required>
-                      Assigned Veterinary Clinic
-                    </FieldLabel>
-                    <Select value={clinicId} onValueChange={setClinicId}>
-                      <SelectTrigger className={fieldErrorClass(Boolean(fieldErrors.clinic_id))}>
-                        <SelectValue placeholder="Select active clinic..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {clinics.map((c) => (
-                          <SelectItem key={c.clinic_id} value={String(c.clinic_id)}>
-                            {c.clinic_name} ({c.location})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <FieldError message={fieldErrors.clinic_id} />
-                  </div>
-
-                  {role === 'vet' && (
-                    <div className="space-y-1.5">
-                      <FieldLabel required htmlFor="license">
-                        PRC Veterinary License #
-                      </FieldLabel>
-                      <Input
-                        id="license"
-                        placeholder="e.g. PRC-DVM-004192"
-                        value={licenseNumber}
-                        onChange={(e) => setLicenseNumber(e.target.value)}
-                        className={fieldErrorClass(Boolean(fieldErrors.license_number))}
-                      />
-                      <FieldError message={fieldErrors.license_number} />
-                    </div>
-                  )}
-                </div>
-              )}
 
               <Button type="submit" className="w-full" disabled={registerMutation.isPending}>
                 {registerMutation.isPending ? 'Creating Account...' : 'Create Account'}

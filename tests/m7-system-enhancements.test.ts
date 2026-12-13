@@ -18,10 +18,14 @@ import { POST as assistantPost } from '@/app/api/assistant/route';
 import { GET as assistantSessionGet, DELETE as assistantSessionDelete } from '@/app/api/assistant/sessions/[id]/route';
 import { GET as auditLogsGet } from '@/app/api/audit-logs/route';
 import { POST as loginPost } from '@/app/api/auth/login/route';
+import { GET as authMeGet } from '@/app/api/auth/me/route';
+import { POST as registerPost } from '@/app/api/auth/register/route';
 import { GET as clinicSchedulesGet, PUT as clinicSchedulesPut } from '@/app/api/clinic/schedules/route';
+import { GET as clinicSharedSummariesGet } from '@/app/api/clinic/shared-summaries/route';
 import { GET as clinicVetsGet } from '@/app/api/clinics/[id]/vets/route';
 import { GET as petsGet, POST as petsPost } from '@/app/api/pets/route';
 import { GET as petDetailGet, PATCH as petDetailPatch } from '@/app/api/pets/[id]/route';
+import { POST as petRecordsPost } from '@/app/api/pets/[id]/records/route';
 import { GET as petWeightsGet, POST as petWeightsPost } from '@/app/api/pets/[id]/weights/route';
 import { POST as recordsPost } from '@/app/api/records/route';
 import { createSession } from '@/lib/auth';
@@ -1334,6 +1338,307 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
         beforePet!.current_weight_kg,
         'pets.current_weight_kg must remain synced with clinical pet_weight_records'
       );
+    });
+  });
+
+  describe('8. Round 2 Security, RBAC & Edge-Case Regressions', () => {
+    it('blocks vet/staff self-signup, cross-clinic EMR writes, unassigned lookups/summaries, non-medical clinic alerts, >100 flag crash, audit search truncation, role-switch orphans, inverted schedules, 401 auth/me noise, 12-digit TIN/local US phone leaks, and non-numeric limit', async () => {
+      const db = await getDb();
+
+      // F1: Public self-registration cannot create vet or staff accounts
+      const vetSignupRes = await registerPost(
+        new Request('http://localhost/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            full_name: 'Attacker Vet',
+            email: 'attacker.vet@example.com',
+            password: 'password123',
+            role: 'vet',
+            clinic_id: 1,
+            license_number: 'PRC-FAKE-999',
+          }),
+        })
+      );
+      assert.equal(vetSignupRes.status, 403);
+
+      const ownerSignupRes = await registerPost(
+        new Request('http://localhost/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            full_name: 'Legit Owner',
+            email: 'legit.owner.r2@example.com',
+            password: 'password123',
+            role: 'owner',
+          }),
+        })
+      );
+      assert.equal(ownerSignupRes.status, 201);
+
+      // F10: Unauthenticated GET /api/auth/me returns 200 { user: null } (zero console 401 noise)
+      const meRes = await authMeGet(new Request('http://localhost/api/auth/me'));
+      assert.equal(meRes.status, 200);
+      const meJson = (await meRes.json()) as { user: User | null };
+      assert.equal(meJson.user, null);
+
+      // F2: Clinic 1 vet cannot append EMR records to Clinic 2 pet/appointment & invalid pet ID returns 400
+      const clinic2Appt = await db.get<{ appt_id: number; pet_id: number }>(
+        `SELECT appt_id, pet_id FROM appointments WHERE clinic_id = 2 ORDER BY appt_id ASC LIMIT 1`
+      );
+      if (clinic2Appt) {
+        const crossClinicRecordRes = await recordsPost(
+          authReq('http://localhost/api/records', vetRenzToken, {
+            method: 'POST',
+            body: JSON.stringify({
+              pet_id: clinic2Appt.pet_id,
+              appt_id: clinic2Appt.appt_id,
+              record_type: 'note',
+              date_administered: '2026-12-13',
+              diagnosis: 'Cross-clinic probe',
+              complete_appointment: true,
+            }),
+          })
+        );
+        assert.equal(crossClinicRecordRes.status, 403);
+      }
+
+      const invalidPetRecRes = await petRecordsPost(
+        authReq('http://localhost/api/pets/abc/records', vetRenzToken, {
+          method: 'POST',
+          body: JSON.stringify({
+            record_type: 'note',
+            date_administered: '2026-12-13',
+          }),
+        }),
+        { params: Promise.resolve({ id: 'abc' }) }
+      );
+      assert.equal(invalidPetRecRes.status, 400);
+
+      // F3 & F4: Vet with zero active clinic assignments gets [] from /api/pets?lookup= and /api/clinic/shared-summaries
+      const unassignedVetRes = await adminUsersPost(
+        authReq('http://localhost/api/admin/users', adminToken, {
+          method: 'POST',
+          body: JSON.stringify({
+            full_name: 'Dr. Floating Unassigned',
+            email: 'dr.floating@r2.local',
+            password: 'password123',
+            phone_number: '+63 917 555 8899',
+            role: 'vet',
+            clinic_id: 1,
+            license_number: 'PRC-FLOAT-111',
+          }),
+        })
+      );
+      assert.equal(unassignedVetRes.status, 201);
+      const floatingVet = (await unassignedVetRes.json()) as User;
+      const floatingAssigns = await adminAssignmentsGet(
+        authReq('http://localhost/api/admin/assignments', adminToken)
+      );
+      const floatingAssignData = (await floatingAssigns.json()) as {
+        vetAssignments: Array<{ assignment_id: number; vet_id: number; is_active: boolean }>;
+      };
+      const floatRow = floatingAssignData.vetAssignments.find(
+        (a) => a.vet_id === floatingVet.user_id && a.is_active
+      );
+      assert.ok(floatRow);
+      await adminAssignmentsPatch(
+        authReq('http://localhost/api/admin/assignments', adminToken, {
+          method: 'PATCH',
+          body: JSON.stringify({ role: 'vet', assignment_id: floatRow.assignment_id }),
+        })
+      );
+      const floatingToken = await createSession(floatingVet.user_id);
+
+      const floatLookupRes = await petsGet(
+        authReq(`http://localhost/api/pets?lookup=${mariaPet.pet_id}`, floatingToken)
+      );
+      assert.equal(floatLookupRes.status, 200);
+      assert.equal(((await floatLookupRes.json()) as Pet[]).length, 0);
+
+      const floatSummariesRes = await clinicSharedSummariesGet(
+        authReq('http://localhost/api/clinic/shared-summaries', floatingToken)
+      );
+      assert.equal(floatSummariesRes.status, 200);
+      assert.equal(((await floatSummariesRes.json()) as { summaries: unknown[] }).summaries.length, 0);
+
+      // F8: Switching an assigned vet -> staff migrates active clinic assignment cleanly
+      const switchUserRes = await adminUsersPost(
+        authReq('http://localhost/api/admin/users', adminToken, {
+          method: 'POST',
+          body: JSON.stringify({
+            full_name: 'Role Switch Tester',
+            email: 'roleswitch.r2@local.vet',
+            password: 'password123',
+            phone_number: '+63 917 555 7711',
+            role: 'vet',
+            clinic_id: 1,
+            license_number: 'PRC-SW-123',
+          }),
+        })
+      );
+      assert.equal(switchUserRes.status, 201);
+      const switchUser = (await switchUserRes.json()) as User;
+      const switchedRes = await adminUserPatch(
+        authReq(`http://localhost/api/admin/users/${switchUser.user_id}`, adminToken, {
+          method: 'PATCH',
+          body: JSON.stringify({ role: 'staff' }),
+        }),
+        { params: Promise.resolve({ id: String(switchUser.user_id) }) }
+      );
+      assert.equal(switchedRes.status, 200);
+      const switchedUser = (await switchedRes.json()) as User;
+      assert.equal(switchedUser.role, 'staff');
+      assert.ok((switchedUser.assigned_clinics ?? []).length >= 1);
+      const staleVetRow = await db.get<{ assignment_id: number }>(
+        `SELECT assignment_id FROM veterinarian_clinic_assignments WHERE vet_id = ? AND is_active = 1`,
+        [switchUser.user_id]
+      );
+      assert.equal(staleVetRow, undefined);
+
+      // F5: Non-medical privacy_risk alert does not leak to Clinic 1 /api/alerts, and null-scoped non-clinic alerts return 403
+      const r2LogId = await recordAssistantDecisionLog(
+        {
+          userId: ownerMaria.user_id,
+          petId: mariaPet.pet_id,
+          userPrompt: 'My TIN 123-456-789-000',
+          aiResponse: 'Noted',
+          extraction: extractClinicalSignals('My TIN 123-456-789-000'),
+          snapshot: null,
+          decision: evaluateClinicalSafetyGovernor({
+            message: 'My TIN 123-456-789-000',
+            extraction: extractClinicalSignals('My TIN 123-456-789-000'),
+            snapshot: null,
+          }),
+          llmAvailable: false,
+          latencyMs: 3,
+        },
+        db
+      );
+      await persistChatFlagsAndAlerts(
+        {
+          logId: r2LogId,
+          sessionId: null,
+          ownerUserId: ownerMaria.user_id,
+          petId: mariaPet.pet_id,
+          clinicId: 1,
+          flags: [
+            {
+              category: 'privacy_risk',
+              severity: 'high',
+              confidenceScore: 0.91,
+              explanation: 'R2 privacy risk test alert',
+              redactedSnippet: 'My TIN [REDACTED_TIN]',
+              detectorSource: 'deterministic',
+            },
+          ],
+        },
+        db
+      );
+      const vetR2AlertsRes = await alertsGet(
+        authReq('http://localhost/api/alerts?status=all', vetRenzToken)
+      );
+      const vetR2Alerts = (await vetR2AlertsRes.json()) as AlertNotification[];
+      assert.equal(
+        vetR2Alerts.some((a) => a.message === 'R2 privacy risk test alert'),
+        false,
+        'Clinic alerts must exclude non-medical privacy_risk alerts'
+      );
+
+      const nullScopeAlert = await createAlertNotification(db, {
+        dedupeKey: 'r2-null-scope-alert',
+        clinicId: null,
+        petId: null,
+        category: 'ai_moderation_review',
+        severity: 'high',
+        title: 'Admin Only Null Scope Alert',
+        message: 'Must reject clinic resolve',
+      });
+      const nullScopePatch = await alertPatch(
+        authReq(`http://localhost/api/alerts/${nullScopeAlert.alertId}`, vetRenzToken, {
+          method: 'PATCH',
+          body: JSON.stringify({ action: 'resolve' }),
+        }),
+        { params: Promise.resolve({ id: String(nullScopeAlert.alertId) }) }
+      );
+      assert.equal(nullScopePatch.status, 403);
+
+      // F11: 12-digit TIN & local US non-+ phone masking
+      const r2Masked = maskSensitiveContent(
+        'My TIN is 123-456-789-000 and phone (555) 123-4567 and alt 555-234-5678 and chip 900118001234568'
+      );
+      assert.equal(r2Masked.includes('123-456-789-000'), false);
+      assert.equal(r2Masked.includes('-000'), false);
+      assert.equal(r2Masked.includes('123-4567'), false);
+      assert.equal(r2Masked.includes('234-5678'), false);
+      assert.equal(r2Masked.includes('900118001234568'), true);
+
+      // F9: Backend rejects inverted schedule window
+      const badSchedRes = await clinicSchedulesPut(
+        authReq('http://localhost/api/clinic/schedules', vetRenzToken, {
+          method: 'PUT',
+          body: JSON.stringify({
+            clinic_id: 1,
+            slot_duration_minutes: 30,
+            concurrent_vets: 1,
+            default_max_per_slot: 2,
+            schedules: [
+              {
+                day_of_week: 'Monday',
+                is_open: true,
+                open_time: '18:00',
+                close_time: '08:00',
+                max_slots_per_hour: 2,
+              },
+            ],
+          }),
+        })
+      );
+      assert.equal(badSchedRes.status, 400);
+
+      // F12: Non-numeric limit on /api/ai-flags still returns flags cleanly
+      const nanLimitRes = await aiFlagsGet(
+        authReq('http://localhost/api/ai-flags?limit=abc', adminToken)
+      );
+      assert.equal(nanLimitRes.status, 200);
+      const nanLimitData = (await nanLimitRes.json()) as { flags: AiChatFlag[] };
+      assert.ok(nanLimitData.flags.length > 0);
+
+      // F6 & F7: Audit keyword search & flag review both work with >100 records in DB
+      await db.run(
+        `INSERT INTO audit_logs (record_type, record_id, action, actor_role, new_value_json, created_at)
+         VALUES ('clinic', '999', 'r2_unique_needle_alpha', 'admin', '{}', '2025-01-01 00:00:00')`
+      );
+      for (let i = 0; i < 105; i++) {
+        await db.run(
+          `INSERT INTO audit_logs (record_type, record_id, action, actor_role, new_value_json)
+           VALUES ('clinic', '999', 'r2_padding_row', 'admin', '{}')`
+        );
+      }
+      const needleLogs = await listAuditLogs(adminUser, { q: 'r2_unique_needle_alpha' }, db);
+      assert.equal(needleLogs.length, 1);
+
+      const bulkFlags: number[] = [];
+      for (let i = 0; i < 105; i++) {
+        const res = await db.run(
+          `INSERT INTO ai_chat_flags (
+            log_id, owner_user_id, pet_id, clinic_id, category, severity, confidence_score, explanation, detector_source, review_status, detected_at
+          ) VALUES (?, ?, ?, 1, 'spam', 'low', 0.55, 'Bulk spam flag', 'deterministic', 'pending', ?)`,
+          [r2LogId, ownerMaria.user_id, mariaPet.pet_id, `2026-01-01T00:00:${String(i % 60).padStart(2, '0')}Z`]
+        );
+        bulkFlags.push(Number(res.lastInsertRowid));
+      }
+      const resolveBulkRes = await aiFlagReviewPatch(
+        authReq(`http://localhost/api/ai-flags/${bulkFlags[0]}/review`, adminToken, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            decision_status: 'resolved',
+            review_notes: 'Resolved over-100 queue test',
+          }),
+        }),
+        { params: Promise.resolve({ id: String(bulkFlags[0]) }) }
+      );
+      assert.equal(resolveBulkRes.status, 200);
     });
   });
 });

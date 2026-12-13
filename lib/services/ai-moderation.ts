@@ -85,9 +85,10 @@ export function maskSensitiveContent(rawText: string, maxLength = 140): string {
       return '[REDACTED_NUMBER]';
     })
     .replace(/\b\d{3}-\d{2}-\d{4}\b/g, '[REDACTED_GOV_ID]')
-    .replace(/\b\d{3}-\d{3}-\d{3}\b/g, '[REDACTED_TIN]')
+    .replace(/\b\d{3}-\d{3}-\d{3}(?:-\d{3,5})?\b/g, '[REDACTED_TIN]')
     .replace(/\b(?:password|passcode|pin|cvv|otp)\s*(?:is|:|=)\s*\S+/gi, '[REDACTED_CREDENTIAL]')
     .replace(/\+\d{1,3}[\s.-]?(?:\(\d{2,4}\)|\d{2,4})[\s.-]?\d{3,4}[\s.-]?\d{3,4}/g, '[REDACTED_PHONE]')
+    .replace(/(?:(?:\+?1[\s.-]?)?\(\d{3}\)|\b\d{3})[\s.-]?\d{3}[\s.-]?\d{4}\b/g, '[REDACTED_PHONE]')
     .replace(/\b0\s*9\d{2}[\s-]?\d{3}[\s-]?\d{4}\b/g, '[REDACTED_PHONE]')
     .replace(/\b\d{10,12}\b/g, '[REDACTED_ACCOUNT]')
     .replace(/\s+/g, ' ')
@@ -730,7 +731,11 @@ export async function listAiFlagsWithMetrics(
     filtered = filtered.filter((r) => String(r.detected_at).slice(0, 10) <= filters.dateTo!);
   }
 
-  const limit = Math.min(200, Math.max(1, Number(filters.limit ?? 100)));
+  const parsedLimit = Number(filters.limit ?? 100);
+  const limit = Math.min(
+    200,
+    Math.max(1, Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.floor(parsedLimit) : 100)
+  );
   const sliced = filtered.slice(0, limit).map((r) => ({
     ...r,
     flag_id: Number(r.flag_id),
@@ -996,10 +1001,44 @@ export async function reviewAiFlagDecision(
     }
   });
 
-  const result = await listAiFlagsWithMetrics(actor, {}, db);
-  const updated = result.flags.find((f) => f.flag_id === flagId);
-  if (!updated) {
+  const updatedRow = await db.get<AiChatFlag>(
+    `SELECT
+       f.flag_id, f.log_id, f.session_id, f.owner_user_id, f.pet_id, f.clinic_id,
+       f.category, f.severity, f.confidence_score, f.explanation, f.redacted_snippet,
+       f.detector_source, f.review_status, f.detected_at, f.reviewed_at, f.reviewed_by,
+       f.created_at, f.updated_at,
+       c.clinic_name,
+       p.name as pet_name,
+       ru.full_name as reviewed_by_name
+     FROM ai_chat_flags f
+     LEFT JOIN clinics c ON c.clinic_id = f.clinic_id
+     LEFT JOIN pets p ON p.pet_id = f.pet_id
+     LEFT JOIN users ru ON ru.user_id = f.reviewed_by
+     WHERE f.flag_id = ?`,
+    [flagId]
+  );
+  if (!updatedRow) {
     throw new AiModerationError('Failed to reload updated AI flag', 500);
   }
-  return updated;
+  const reviews = await db.all<AiFlagReview>(
+    `SELECT r.*, u.full_name as reviewer_name
+     FROM ai_flag_reviews r
+     JOIN users u ON u.user_id = r.reviewer_user_id
+     WHERE r.flag_id = ?
+     ORDER BY r.created_at DESC, r.review_id DESC`,
+    [flagId]
+  );
+  return {
+    ...updatedRow,
+    flag_id: Number(updatedRow.flag_id),
+    log_id: Number(updatedRow.log_id),
+    owner_user_id: Number(updatedRow.owner_user_id),
+    owner_ref: `Owner #${updatedRow.owner_user_id}`,
+    confidence_score: Number(updatedRow.confidence_score),
+    reviews: reviews.map((rev) => ({
+      ...rev,
+      review_id: Number(rev.review_id),
+      flag_id: Number(rev.flag_id),
+    })),
+  };
 }

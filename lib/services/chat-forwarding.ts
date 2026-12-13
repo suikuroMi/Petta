@@ -1,5 +1,6 @@
 import { getDb, type DbClient } from '@/lib/db';
 import { synthesizeClinicalComplaint } from '@/lib/services/assistant-booking';
+import { getAssignedActiveClinicIds } from '@/lib/services/clinic-access';
 import type { SharedChatSummary, User } from '@/types';
 
 let ensuredTable = false;
@@ -160,7 +161,26 @@ export async function listSharedSummariesForClinic(params: {
   const db = await getDb();
   await ensureSharedChatSummariesTable(db);
 
-  const clinicId = params.actor.clinic_id || 1;
+  if (params.actor.role === 'owner') {
+    const sqlParams: Array<string | number> = [params.actor.user_id];
+    let sql = `
+      SELECT
+        s.*, p.name as pet_name, p.species as pet_species,
+        o.full_name as owner_name, c.clinic_name
+      FROM shared_chat_summaries s
+      JOIN pets p ON p.pet_id = s.pet_id
+      JOIN users o ON o.user_id = s.owner_id
+      LEFT JOIN clinics c ON c.clinic_id = s.clinic_id
+      WHERE s.owner_id = ?
+    `;
+    if (params.petId) {
+      sql += ` AND s.pet_id = ?`;
+      sqlParams.push(params.petId);
+    }
+    sql += ` ORDER BY s.created_at DESC, s.summary_id DESC LIMIT 50`;
+    return db.all<SharedChatSummary>(sql, sqlParams);
+  }
+
   let sql = `
     SELECT
       s.*, p.name as pet_name, p.species as pet_species,
@@ -169,9 +189,30 @@ export async function listSharedSummariesForClinic(params: {
     JOIN pets p ON p.pet_id = s.pet_id
     JOIN users o ON o.user_id = s.owner_id
     LEFT JOIN clinics c ON c.clinic_id = s.clinic_id
-    WHERE (? = 'admin' OR s.clinic_id = ? OR s.clinic_id IS NULL)
+    WHERE 1=1
   `;
-  const sqlParams: Array<string | number> = [params.actor.role, clinicId];
+  const sqlParams: Array<string | number> = [];
+
+  if (params.actor.role !== 'admin') {
+    const clinicIds = await getAssignedActiveClinicIds(db, params.actor);
+    if (clinicIds.length === 0) {
+      return [];
+    }
+    const placeholders = clinicIds.map(() => '?').join(', ');
+    sql += `
+      AND (
+        s.clinic_id IN (${placeholders})
+        OR (s.clinic_id IS NULL AND s.pet_id IN (
+          SELECT pet_id FROM appointments WHERE clinic_id IN (${placeholders})
+          UNION
+          SELECT pet_id FROM medical_records WHERE clinic_id IN (${placeholders})
+          UNION
+          SELECT pet_id FROM pet_weight_records WHERE clinic_id IN (${placeholders})
+        ))
+      )
+    `;
+    sqlParams.push(...clinicIds, ...clinicIds, ...clinicIds, ...clinicIds);
+  }
 
   if (params.petId) {
     sql += ` AND s.pet_id = ?`;

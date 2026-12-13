@@ -54,8 +54,12 @@ export async function getSessionUser(request?: Request): Promise<User | null> {
   }
 
   if (!token) {
-    const cookieStore = await cookies();
-    token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+    try {
+      const cookieStore = await cookies();
+      token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+    } catch {
+      token = undefined;
+    }
   }
 
   if (!token) return null;

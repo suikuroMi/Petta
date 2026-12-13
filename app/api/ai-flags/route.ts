@@ -10,6 +10,8 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const clinicIdRaw = searchParams.get('clinic_id');
     const clinicId = clinicIdRaw && clinicIdRaw !== 'all' ? Number(clinicIdRaw) : null;
+    const rawLimit = searchParams.get('limit');
+    const parsedLimit = rawLimit !== null && rawLimit !== '' ? Number(rawLimit) : undefined;
 
     const payload = await listAiFlagsWithMetrics(user, {
       category: searchParams.get('category') || 'all',
@@ -18,7 +20,10 @@ export async function GET(request: Request) {
       reviewStatus: searchParams.get('review_status') || 'all',
       dateFrom: searchParams.get('date_from') || undefined,
       dateTo: searchParams.get('date_to') || undefined,
-      limit: searchParams.get('limit') ? Number(searchParams.get('limit')) : undefined,
+      limit:
+        parsedLimit !== undefined && Number.isFinite(parsedLimit) && parsedLimit > 0
+          ? Math.floor(parsedLimit)
+          : undefined,
     });
 
     return NextResponse.json(payload);

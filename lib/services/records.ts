@@ -1,5 +1,6 @@
 import { getDb } from '@/lib/db';
 import { recordAuditLog } from '@/lib/services/audit-log';
+import { getAssignedActiveClinicIds, userCanAccessPet } from '@/lib/services/clinic-access';
 import { insertWeightRecordInTx } from '@/lib/services/weight-records';
 import type { HealthRecord, User } from '@/types';
 import type { z } from 'zod';
@@ -7,10 +8,25 @@ import type { healthRecordSchema } from '@/lib/validations';
 
 type ParsedHealthRecord = z.infer<typeof healthRecordSchema>;
 
+export class HealthRecordServiceError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export async function insertImmutableHealthRecord(
   data: ParsedHealthRecord,
   vet: User
 ): Promise<HealthRecord> {
+  if (vet.role !== 'vet') {
+    throw new HealthRecordServiceError(
+      'Only licensed Attending Veterinarians can insert official clinical or vaccination records',
+      403
+    );
+  }
+
   const db = await getDb();
 
   const pet = await db.get<{ pet_id: number; owner_id: number; name: string }>(
@@ -19,10 +35,18 @@ export async function insertImmutableHealthRecord(
   );
 
   if (!pet) {
-    throw new Error('Pet not found');
+    throw new HealthRecordServiceError('Pet not found', 404);
   }
 
-  let clinicId = vet.clinic_id ?? null;
+  const assignedClinicIds = await getAssignedActiveClinicIds(db, vet);
+  if (assignedClinicIds.length === 0) {
+    throw new HealthRecordServiceError(
+      'You must hold an active clinic assignment to append clinical records',
+      403
+    );
+  }
+
+  let clinicId: number | null = null;
 
   if (data.appt_id) {
     const appt = await db.get<{ appt_id: number; pet_id: number; clinic_id: number }>(
@@ -30,17 +54,28 @@ export async function insertImmutableHealthRecord(
       [data.appt_id]
     );
 
-    if (!appt || appt.pet_id !== data.pet_id) {
-      throw new Error('Linked appointment not found for this patient');
+    if (!appt || Number(appt.pet_id) !== data.pet_id) {
+      throw new HealthRecordServiceError('Linked appointment not found for this patient', 404);
     }
-    clinicId = appt.clinic_id;
-  }
-
-  if (!clinicId) {
-    const fallbackClinic = await db.get<{ clinic_id: number }>(
-      'SELECT clinic_id FROM clinics WHERE verified = 1 ORDER BY clinic_id ASC LIMIT 1'
-    );
-    clinicId = fallbackClinic?.clinic_id ?? 1;
+    if (!assignedClinicIds.includes(Number(appt.clinic_id))) {
+      throw new HealthRecordServiceError(
+        'You can only append medical records for appointments at your assigned clinic(s)',
+        403
+      );
+    }
+    clinicId = Number(appt.clinic_id);
+  } else {
+    const canAccessPet = await userCanAccessPet(db, vet, data.pet_id);
+    if (!canAccessPet) {
+      throw new HealthRecordServiceError(
+        'You can only append medical records for patients cared for at your assigned clinic(s)',
+        403
+      );
+    }
+    clinicId =
+      vet.clinic_id && assignedClinicIds.includes(Number(vet.clinic_id))
+        ? Number(vet.clinic_id)
+        : assignedClinicIds[0];
   }
 
   return db.transaction(async (tx) => {

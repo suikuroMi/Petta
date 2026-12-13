@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getDb, type SqlParam } from '@/lib/db';
 import { forbiddenResponse, getSessionUser, unauthorizedResponse } from '@/lib/auth';
 import { userCanAccessPet } from '@/lib/services/clinic-access';
-import { insertImmutableHealthRecord } from '@/lib/services/records';
+import { HealthRecordServiceError, insertImmutableHealthRecord } from '@/lib/services/records';
 import { extractZodFieldErrors, healthRecordSchema } from '@/lib/validations';
 
 export async function GET(
@@ -14,6 +14,9 @@ export async function GET(
 
   const { id } = await context.params;
   const petId = Number(id);
+  if (!Number.isInteger(petId) || petId <= 0) {
+    return NextResponse.json({ message: 'Invalid pet ID' }, { status: 400 });
+  }
   if (!Number.isInteger(petId) || petId <= 0) {
     return NextResponse.json({ message: 'Invalid pet ID' }, { status: 400 });
   }
@@ -91,6 +94,9 @@ export async function POST(
 
   const { id } = await context.params;
   const petId = Number(id);
+  if (!Number.isInteger(petId) || petId <= 0) {
+    return NextResponse.json({ message: 'Invalid pet ID' }, { status: 400 });
+  }
 
   try {
     const body = await request.json();
@@ -109,6 +115,9 @@ export async function POST(
     const result = await insertImmutableHealthRecord(parsed.data, user);
     return NextResponse.json(result, { status: 201 });
   } catch (error: unknown) {
+    if (error instanceof HealthRecordServiceError) {
+      return NextResponse.json({ message: error.message }, { status: error.status });
+    }
     const msg = error instanceof Error ? error.message : 'Failed to commit health record';
     const status = msg.includes('not found') ? 404 : 400;
     return NextResponse.json({ message: msg }, { status });

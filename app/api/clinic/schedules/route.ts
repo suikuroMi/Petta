@@ -1,13 +1,18 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { forbiddenResponse, getSessionUser, hasRole, unauthorizedResponse } from '@/lib/auth';
-import { userCanAccessClinic } from '@/lib/services/clinic-access';
-import { clinicConfigUpdateSchema, DAYS_OF_WEEK } from '@/lib/validations';
+import { getAssignedActiveClinicIds, userCanAccessClinic } from '@/lib/services/clinic-access';
+import { clinicConfigUpdateSchema, DAYS_OF_WEEK, extractZodFieldErrors } from '@/lib/validations';
 
-function resolveClinicId(userClinicId: number | null | undefined, requested?: string | null): number {
+function resolveClinicId(
+  assignedClinicIds: number[],
+  userClinicId: number | null | undefined,
+  requested?: string | null
+): number | null {
   if (requested && Number(requested) > 0) return Number(requested);
-  if (userClinicId && userClinicId > 0) return userClinicId;
-  return 1;
+  if (userClinicId && assignedClinicIds.includes(Number(userClinicId))) return Number(userClinicId);
+  if (assignedClinicIds.length > 0) return assignedClinicIds[0];
+  return userClinicId && userClinicId > 0 ? userClinicId : null;
 }
 
 export async function GET(request: Request) {
@@ -18,14 +23,27 @@ export async function GET(request: Request) {
     return forbiddenResponse('Only clinic personnel or admins can access schedule settings');
   }
 
-  const { searchParams } = new URL(request.url);
-  const clinicId = resolveClinicId(user.clinic_id, searchParams.get('clinic_id'));
   const db = await getDb();
+  const assignedIds = await getAssignedActiveClinicIds(db, user);
+  const { searchParams } = new URL(request.url);
+  const clinicId = resolveClinicId(assignedIds, user.clinic_id, searchParams.get('clinic_id'));
+
+  if (!clinicId) {
+    return forbiddenResponse('No active clinic assignment found for schedule configuration');
+  }
 
   const canAccess = await userCanAccessClinic(db, user, clinicId);
   if (!canAccess) {
     return forbiddenResponse('You can only view schedule configuration for your assigned clinic(s)');
   }
+
+  const assignedClinics =
+    assignedIds.length > 0
+      ? await db.all<{ clinic_id: number; clinic_name: string }>(
+          `SELECT clinic_id, clinic_name FROM clinics WHERE clinic_id IN (${assignedIds.map(() => '?').join(', ')}) ORDER BY clinic_id ASC`,
+          assignedIds
+        )
+      : [];
 
   const clinic = await db.get<Record<string, unknown>>(
     `SELECT clinic_id, clinic_name, slot_duration_minutes, concurrent_vets, default_max_per_slot
@@ -65,6 +83,7 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     clinic,
+    assigned_clinics: assignedClinics,
     schedules: orderedSchedules,
   });
 }
@@ -82,13 +101,25 @@ export async function PUT(request: Request) {
     const parsed = clinicConfigUpdateSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { message: parsed.error.issues[0]?.message || 'Invalid schedule configuration' },
+        {
+          message: parsed.error.issues[0]?.message || 'Invalid schedule configuration',
+          fieldErrors: extractZodFieldErrors(parsed.error),
+        },
         { status: 400 }
       );
     }
 
-    const clinicId = resolveClinicId(user.clinic_id, body.clinic_id ? String(body.clinic_id) : null);
     const db = await getDb();
+    const assignedIds = await getAssignedActiveClinicIds(db, user);
+    const clinicId = resolveClinicId(
+      assignedIds,
+      user.clinic_id,
+      body.clinic_id ? String(body.clinic_id) : null
+    );
+
+    if (!clinicId) {
+      return forbiddenResponse('No active clinic assignment found for schedule configuration');
+    }
 
     const canAccess = await userCanAccessClinic(db, user, clinicId);
     if (!canAccess) {

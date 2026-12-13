@@ -26,44 +26,55 @@ interface ClinicScheduleConfigResponse {
     concurrent_vets: number;
     default_max_per_slot: number;
   };
+  assigned_clinics?: Array<{ clinic_id: number; clinic_name: string }>;
   schedules: Schedule[];
 }
 
 export default function ClinicSchedulePage() {
   const queryClient = useQueryClient();
+  const [selectedClinicId, setSelectedClinicId] = useState<string>('');
 
   const { data, isLoading } = useQuery<ClinicScheduleConfigResponse>({
-    queryKey: ['clinic-schedules'],
-    queryFn: async () => (await api.get<ClinicScheduleConfigResponse>('/clinic/schedules')).data,
+    queryKey: ['clinic-schedules', selectedClinicId],
+    queryFn: async () =>
+      (
+        await api.get<ClinicScheduleConfigResponse>('/clinic/schedules', {
+          params: selectedClinicId ? { clinic_id: Number(selectedClinicId) } : undefined,
+        })
+      ).data,
   });
 
-  const [draftMaxPerSlot, setDraftMaxPerSlot] = useState<number | null>(null);
+  const [draftMaxPerSlot, setDraftMaxPerSlot] = useState<string | null>(null);
   const [draftSlotDuration, setDraftSlotDuration] = useState<number | null>(null);
-  const [draftConcurrentVets, setDraftConcurrentVets] = useState<number | null>(null);
+  const [draftConcurrentVets, setDraftConcurrentVets] = useState<string | null>(null);
   const [draftDays, setDraftDays] = useState<Schedule[] | null>(null);
+  const [dayQuotaDrafts, setDayQuotaDrafts] = useState<Record<string, string>>({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const maxPerSlot = draftMaxPerSlot ?? data?.clinic.default_max_per_slot ?? 3;
+  const maxPerSlotStr = draftMaxPerSlot ?? String(data?.clinic.default_max_per_slot ?? 3);
   const slotDuration = draftSlotDuration ?? data?.clinic.slot_duration_minutes ?? 45;
-  const concurrentVets = draftConcurrentVets ?? data?.clinic.concurrent_vets ?? 2;
+  const concurrentVetsStr = draftConcurrentVets ?? String(data?.clinic.concurrent_vets ?? 2);
   const days = draftDays ?? data?.schedules ?? [];
+  const assignedClinics = data?.assigned_clinics ?? [];
 
   const updateScheduleMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (payload: {
+      default_max_per_slot: number;
+      slot_duration_minutes: number;
+      concurrent_vets: number;
+      schedules: Array<{
+        day_of_week: Schedule['day_of_week'];
+        is_open: boolean;
+        open_time: string;
+        close_time: string;
+        max_slots_per_hour: number;
+      }>;
+    }) => {
       return (
         await api.put('/clinic/schedules', {
           clinic_id: data?.clinic.clinic_id,
-          default_max_per_slot: maxPerSlot,
-          slot_duration_minutes: slotDuration,
-          concurrent_vets: concurrentVets,
-          schedules: days.map((d) => ({
-            day_of_week: d.day_of_week,
-            is_open: d.is_open,
-            open_time: d.open_time,
-            close_time: d.close_time,
-            max_slots_per_hour: d.max_slots_per_hour,
-          })),
+          ...payload,
         })
       ).data;
     },
@@ -76,6 +87,8 @@ export default function ClinicSchedulePage() {
       setDraftSlotDuration(null);
       setDraftConcurrentVets(null);
       setDraftDays(null);
+      setDayQuotaDrafts({});
+      setFieldErrors({});
       queryClient.invalidateQueries({ queryKey: ['clinic-schedules'] });
       queryClient.invalidateQueries({ queryKey: ['clinic-slots'] });
       queryClient.invalidateQueries({ queryKey: ['clinic-appointments'] });
@@ -116,45 +129,69 @@ export default function ClinicSchedulePage() {
           </p>
         </div>
 
-        <Button
-          size="sm"
-          disabled={updateScheduleMutation.isPending}
-          onClick={() => {
-            setFeedback(null);
-            setFieldErrors({});
-            const parsed = clinicConfigUpdateSchema.safeParse({
-              default_max_per_slot: maxPerSlot,
-              slot_duration_minutes: slotDuration,
-              concurrent_vets: concurrentVets,
-              schedules: days.map((d) => ({
-                day_of_week: d.day_of_week,
-                is_open: d.is_open,
-                open_time: d.open_time,
-                close_time: d.close_time,
-                max_slots_per_hour: d.max_slots_per_hour,
-              })),
-            });
-            if (!parsed.success) {
-              setFieldErrors(extractZodFieldErrors(parsed.error));
-              setFeedback({ type: 'err', text: 'Please fix the highlighted schedule settings before saving.' });
-              return;
-            }
-            const invalidWindow = days.find((d) => d.is_open && d.open_time >= d.close_time);
-            if (invalidWindow) {
-              setFieldErrors({
-                [`day_${invalidWindow.day_of_week}`]: `${invalidWindow.day_of_week}: closing time must be after opening time.`,
+        <div className="flex flex-wrap items-center gap-2">
+          {assignedClinics.length > 1 && (
+            <Select
+              value={String(data?.clinic.clinic_id ?? selectedClinicId)}
+              onValueChange={(val) => {
+                setSelectedClinicId(val);
+                setDraftMaxPerSlot(null);
+                setDraftSlotDuration(null);
+                setDraftConcurrentVets(null);
+                setDraftDays(null);
+                setDayQuotaDrafts({});
+                setFieldErrors({});
+                setFeedback(null);
+              }}
+            >
+              <SelectTrigger className="w-52 h-9 text-xs bg-white">
+                <SelectValue placeholder="Choose clinic" />
+              </SelectTrigger>
+              <SelectContent>
+                {assignedClinics.map((c) => (
+                  <SelectItem key={c.clinic_id} value={String(c.clinic_id)}>
+                    {c.clinic_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+
+          <Button
+            size="sm"
+            disabled={updateScheduleMutation.isPending}
+            onClick={() => {
+              setFeedback(null);
+              setFieldErrors({});
+              const parsed = clinicConfigUpdateSchema.safeParse({
+                default_max_per_slot: maxPerSlotStr,
+                slot_duration_minutes: slotDuration,
+                concurrent_vets: concurrentVetsStr,
+                schedules: days.map((d) => ({
+                  day_of_week: d.day_of_week,
+                  is_open: d.is_open,
+                  open_time: d.open_time,
+                  close_time: d.close_time,
+                  max_slots_per_hour:
+                    dayQuotaDrafts[d.day_of_week] !== undefined
+                      ? dayQuotaDrafts[d.day_of_week]
+                      : d.max_slots_per_hour,
+                })),
               });
-              setFeedback({
-                type: 'err',
-                text: `${invalidWindow.day_of_week} closing time must be after opening time.`,
-              });
-              return;
-            }
-            updateScheduleMutation.mutate();
-          }}
-        >
-          {updateScheduleMutation.isPending ? 'Saving...' : 'Save Schedule Settings'}
-        </Button>
+              if (!parsed.success) {
+                setFieldErrors(extractZodFieldErrors(parsed.error));
+                setFeedback({
+                  type: 'err',
+                  text: parsed.error.issues[0]?.message || 'Please fix the highlighted schedule settings before saving.',
+                });
+                return;
+              }
+              updateScheduleMutation.mutate(parsed.data);
+            }}
+          >
+            {updateScheduleMutation.isPending ? 'Saving...' : 'Save Schedule Settings'}
+          </Button>
+        </div>
       </div>
 
       {feedback && (
@@ -189,9 +226,9 @@ export default function ClinicSchedulePage() {
               type="number"
               min={1}
               max={30}
-              value={maxPerSlot}
+              value={maxPerSlotStr}
               onChange={(e) => {
-                setDraftMaxPerSlot(Number(e.target.value) || 0);
+                setDraftMaxPerSlot(e.target.value);
               }}
               className={`font-semibold ${fieldErrorClass(Boolean(fieldErrors.default_max_per_slot))}`}
             />
@@ -232,8 +269,8 @@ export default function ClinicSchedulePage() {
               type="number"
               min={1}
               max={20}
-              value={concurrentVets}
-              onChange={(e) => setDraftConcurrentVets(Number(e.target.value) || 0)}
+              value={concurrentVetsStr}
+              onChange={(e) => setDraftConcurrentVets(e.target.value)}
               className={`font-semibold ${fieldErrorClass(Boolean(fieldErrors.concurrent_vets))}`}
             />
             <FieldError message={fieldErrors.concurrent_vets} />
@@ -246,7 +283,7 @@ export default function ClinicSchedulePage() {
 
       {/* Weekly Schedule Matrix */}
       <section className="bg-white border border-slate-200 rounded-xl p-4 md:p-5 shadow-sm space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600">
             Weekly Operating Windows
           </h2>
@@ -254,79 +291,105 @@ export default function ClinicSchedulePage() {
             type="button"
             size="sm"
             variant="outline"
-            onClick={() =>
+            onClick={() => {
+              const quotaNum = Math.max(1, Number(maxPerSlotStr) || 1);
+              setDayQuotaDrafts({});
               setDraftDays((prev) => {
                 const base = prev ?? data?.schedules ?? [];
-                return base.map((d) => ({ ...d, max_slots_per_hour: maxPerSlot }));
-              })
-            }
+                return base.map((d) => ({ ...d, max_slots_per_hour: quotaNum }));
+              });
+            }}
           >
-            Apply Global Quota ({maxPerSlot}) to All Days
+            Apply Global Quota ({Number(maxPerSlotStr) || 1}) to All Days
           </Button>
         </div>
 
         <div className="space-y-2.5 text-xs">
-          {days.map((day, idx) => (
-            <div
-              key={day.day_of_week}
-              className={cn(
-                'flex flex-col sm:flex-row items-start sm:items-center justify-between p-3 border border-slate-200 rounded-lg gap-3 transition-opacity',
-                day.is_open ? 'bg-slate-50' : 'bg-slate-100 opacity-65'
-              )}
-            >
-              <label className="flex items-center gap-3 w-36 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={day.is_open}
-                  onChange={(e) => updateDay(idx, { is_open: e.target.checked })}
-                  className="rounded text-emerald-600 focus:ring-emerald-500 h-4 w-4"
-                />
-                <span className="font-bold text-slate-800">{day.day_of_week}</span>
-              </label>
+          {days.map((day, idx) => {
+            const dayWindowError = fieldErrors[`schedules.${idx}.close_time`];
+            const dayQuotaError = fieldErrors[`schedules.${idx}.max_slots_per_hour`];
+            const quotaVal =
+              dayQuotaDrafts[day.day_of_week] !== undefined
+                ? dayQuotaDrafts[day.day_of_week]
+                : String(day.max_slots_per_hour);
+            return (
+              <div
+                key={day.day_of_week}
+                className={cn(
+                  'p-3 border rounded-lg space-y-2 transition-opacity',
+                  dayWindowError || dayQuotaError
+                    ? 'border-red-300 bg-red-50/40'
+                    : day.is_open
+                    ? 'border-slate-200 bg-slate-50'
+                    : 'border-slate-200 bg-slate-100 opacity-65'
+                )}
+              >
+                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                  <label className="flex items-center gap-3 w-36 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={day.is_open}
+                      onChange={(e) => updateDay(idx, { is_open: e.target.checked })}
+                      className="rounded text-emerald-600 focus:ring-emerald-500 h-4 w-4"
+                    />
+                    <span className="font-bold text-slate-800">{day.day_of_week}</span>
+                  </label>
 
-              {day.is_open ? (
-                <>
-                  <div className="flex items-center gap-2 text-slate-600">
-                    <input
-                      type="time"
-                      value={day.open_time}
-                      onChange={(e) => updateDay(idx, { open_time: e.target.value })}
-                      className="px-2 py-1 bg-white border border-slate-200 rounded text-xs"
-                    />
-                    <span>to</span>
-                    <input
-                      type="time"
-                      value={day.close_time}
-                      onChange={(e) => updateDay(idx, { close_time: e.target.value })}
-                      className="px-2 py-1 bg-white border border-slate-200 rounded text-xs"
-                    />
-                  </div>
+                  {day.is_open ? (
+                    <>
+                      <div className="flex items-center gap-2 text-slate-600">
+                        <input
+                          type="time"
+                          value={day.open_time}
+                          onChange={(e) => updateDay(idx, { open_time: e.target.value })}
+                          className="px-2 py-1 bg-white border border-slate-200 rounded text-xs"
+                        />
+                        <span>to</span>
+                        <input
+                          type="time"
+                          value={day.close_time}
+                          onChange={(e) => updateDay(idx, { close_time: e.target.value })}
+                          className={cn(
+                            'px-2 py-1 bg-white border rounded text-xs',
+                            dayWindowError ? 'border-red-400' : 'border-slate-200'
+                          )}
+                        />
+                      </div>
 
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-slate-500">Slot Quota:</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={30}
-                      value={day.max_slots_per_hour}
-                      onChange={(e) =>
-                        updateDay(idx, {
-                          max_slots_per_hour: Math.max(1, Number(e.target.value) || 1),
-                        })
-                      }
-                      className="w-16 px-2 py-1 font-bold text-slate-800 bg-white border border-slate-200 rounded text-center"
-                    />
-                    <span className="text-[11px] text-slate-500">slots/win</span>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <span className="text-xs text-slate-500 italic">Clinic Closed</span>
-                  <span className="text-[11px] text-slate-400">0 slots available</span>
-                </>
-              )}
-            </div>
-          ))}
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] text-slate-500">Slot Quota:</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={30}
+                          value={quotaVal}
+                          onChange={(e) =>
+                            setDayQuotaDrafts((prev) => ({
+                              ...prev,
+                              [day.day_of_week]: e.target.value,
+                            }))
+                          }
+                          className={cn(
+                            'w-16 px-2 py-1 font-bold text-slate-800 bg-white border rounded text-center',
+                            dayQuotaError ? 'border-red-400' : 'border-slate-200'
+                          )}
+                        />
+                        <span className="text-[11px] text-slate-500">slots/win</span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-xs text-slate-500 italic">Clinic Closed</span>
+                      <span className="text-[11px] text-slate-400">0 slots available</span>
+                    </>
+                  )}
+                </div>
+                {(dayWindowError || dayQuotaError) && (
+                  <FieldError message={dayWindowError || dayQuotaError} />
+                )}
+              </div>
+            );
+          })}
         </div>
       </section>
     </div>

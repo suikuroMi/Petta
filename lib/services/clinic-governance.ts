@@ -540,6 +540,15 @@ export async function updatePersonnelWithAudit(
     }
   }
 
+  if (nextRole === 'vet' && existing.role !== 'vet' && !nextLicense) {
+    throw new GovernanceError(
+      'Veterinary license number is required when switching a staff member to veterinarian',
+      400
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+
   await db.transaction(async (tx) => {
     await tx.run(
       `UPDATE users
@@ -558,6 +567,85 @@ export async function updatePersonnelWithAudit(
         targetUserId,
       ]
     );
+
+    // Migrate active clinic assignments cleanly when switching between vet <-> staff
+    if (existing.role === 'vet' && nextRole === 'staff') {
+      const activeVets = await tx.all<{
+        assignment_id: number;
+        clinic_id: number;
+        is_primary: number;
+      }>(
+        `SELECT assignment_id, clinic_id, is_primary FROM veterinarian_clinic_assignments
+         WHERE vet_id = ? AND is_active = 1`,
+        [targetUserId]
+      );
+      for (const row of activeVets) {
+        await tx.run(
+          `UPDATE veterinarian_clinic_assignments
+           SET is_active = 0, unassigned_at = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE assignment_id = ?`,
+          [nowIso, row.assignment_id]
+        );
+        const existingStaff = await tx.get<{ assignment_id: number }>(
+          `SELECT assignment_id FROM clinic_staff_assignments
+           WHERE user_id = ? AND clinic_id = ? AND is_active = 1`,
+          [targetUserId, row.clinic_id]
+        );
+        if (!existingStaff) {
+          await tx.run(
+            `INSERT INTO clinic_staff_assignments (
+               user_id, clinic_id, role_title, permissions_json, is_primary, is_active, assigned_by, assigned_at
+             ) VALUES (?, ?, 'Clinic Staff', ?, ?, 1, ?, ?)`,
+            [
+              targetUserId,
+              row.clinic_id,
+              nextPerms || '{}',
+              row.is_primary ? 1 : 0,
+              actor.user_id,
+              nowIso,
+            ]
+          );
+        }
+      }
+    } else if (existing.role === 'staff' && nextRole === 'vet') {
+      const activeStaff = await tx.all<{
+        assignment_id: number;
+        clinic_id: number;
+        is_primary: number;
+      }>(
+        `SELECT assignment_id, clinic_id, is_primary FROM clinic_staff_assignments
+         WHERE user_id = ? AND is_active = 1`,
+        [targetUserId]
+      );
+      for (const row of activeStaff) {
+        await tx.run(
+          `UPDATE clinic_staff_assignments
+           SET is_active = 0, unassigned_at = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE assignment_id = ?`,
+          [nowIso, row.assignment_id]
+        );
+        const existingVet = await tx.get<{ assignment_id: number }>(
+          `SELECT assignment_id FROM veterinarian_clinic_assignments
+           WHERE vet_id = ? AND clinic_id = ? AND is_active = 1`,
+          [targetUserId, row.clinic_id]
+        );
+        if (!existingVet) {
+          await tx.run(
+            `INSERT INTO veterinarian_clinic_assignments (
+               vet_id, clinic_id, is_primary, is_active, assigned_by, assigned_at, notes
+             ) VALUES (?, ?, ?, 1, ?, ?, ?)`,
+            [
+              targetUserId,
+              row.clinic_id,
+              row.is_primary ? 1 : 0,
+              actor.user_id,
+              nowIso,
+              'Migrated from clinic staff assignment on role switch',
+            ]
+          );
+        }
+      }
+    }
 
     if (nextActive === 0) {
       await tx.run(`DELETE FROM sessions WHERE user_id = ?`, [targetUserId]);

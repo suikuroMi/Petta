@@ -145,6 +145,13 @@ export async function listAlerts(
         SELECT pet_id FROM pet_weight_records WHERE clinic_id IN (${placeholders})
       )))`
     );
+    clauses.push(
+      `(nr.category != 'ai_moderation_review' OR EXISTS (
+        SELECT 1 FROM ai_chat_flags acf
+        WHERE acf.flag_id = nr.flag_id
+          AND acf.category IN ('critical', 'urgent_medical_concern', 'medical_concern', 'misinformation_risk', 'needs_human_review')
+      ))`
+    );
     params.push(...clinicIds, actor.user_id, ...clinicIds, ...clinicIds, ...clinicIds);
   }
 
@@ -173,7 +180,11 @@ export async function listAlerts(
   }
 
   const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
-  const limit = Math.min(200, Math.max(1, Number(filters.limit ?? 100)));
+  const parsedLimit = Number(filters.limit ?? 100);
+  const limit = Math.min(
+    200,
+    Math.max(1, Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.floor(parsedLimit) : 100)
+  );
 
   return db.all<AlertNotification>(
     `SELECT
@@ -230,11 +241,37 @@ export async function updateAlertStatus(
 
   if (actor.role !== 'admin') {
     const clinicIds = await getAssignedActiveClinicIds(db, actor);
+    if (clinicIds.length === 0) {
+      throw new AlertServiceError('You do not have permission for alerts in this clinic', 403);
+    }
+    if (existing.category === 'ai_moderation_review' && existing.flag_id) {
+      const linkedFlag = await db.get<{ category: string }>(
+        `SELECT category FROM ai_chat_flags WHERE flag_id = ?`,
+        [existing.flag_id]
+      );
+      if (
+        !linkedFlag ||
+        !['critical', 'urgent_medical_concern', 'medical_concern', 'misinformation_risk', 'needs_human_review'].includes(
+          linkedFlag.category
+        )
+      ) {
+        throw new AlertServiceError(
+          'Non-medical AI moderation alerts must be reviewed by a System Administrator',
+          403
+        );
+      }
+    } else if (existing.category === 'ai_moderation_review') {
+      throw new AlertServiceError(
+        'Non-medical AI moderation alerts must be reviewed by a System Administrator',
+        403
+      );
+    }
+
     const hasAccess = existing.clinic_id
       ? clinicIds.includes(Number(existing.clinic_id))
       : existing.pet_id
       ? await userCanAccessPet(db, actor, Number(existing.pet_id))
-      : true;
+      : existing.category === 'clinic_update';
     if (!hasAccess) {
       throw new AlertServiceError('You do not have permission for alerts in this clinic', 403);
     }

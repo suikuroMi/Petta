@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { hashPassword } from '@/lib/password';
-import { attachSessionCookie, createSession } from '@/lib/auth';
+import { attachSessionCookie, createSession, forbiddenResponse } from '@/lib/auth';
 import { recordAuditLog } from '@/lib/services/audit-log';
 import { extractZodFieldErrors, registerSchema } from '@/lib/validations';
 import type { User } from '@/types';
@@ -9,6 +9,13 @@ import type { User } from '@/types';
 export async function POST(request: Request) {
   try {
     const body = await request.json();
+
+    if (body && typeof body === 'object' && 'role' in body && body.role && body.role !== 'owner') {
+      return forbiddenResponse(
+        'Public registration is restricted to Pet Owner accounts. Clinic staff and veterinarians must be provisioned by a System Administrator.'
+      );
+    }
+
     const parsed = registerSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -21,8 +28,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const { full_name, email, password, phone_number, role, clinic_id, license_number } =
-      parsed.data;
+    const { full_name, email, password, phone_number } = parsed.data;
     const normalizedEmail = email.trim().toLowerCase();
     const db = await getDb();
 
@@ -41,74 +47,24 @@ export async function POST(request: Request) {
       );
     }
 
-    let resolvedClinicId: number | null = null;
-    if (role === 'vet' || role === 'staff') {
-      if (clinic_id) {
-        const clinic = await db.get<{ clinic_id: number; is_active: number }>(
-          'SELECT clinic_id, is_active FROM clinics WHERE clinic_id = ?',
-          [clinic_id]
-        );
-        if (!clinic) {
-          return NextResponse.json({ message: 'Selected clinic was not found' }, { status: 400 });
-        }
-        if (clinic.is_active === 0) {
-          return NextResponse.json(
-            { message: 'Cannot register personnel under an inactive clinic' },
-            { status: 400 }
-          );
-        }
-        resolvedClinicId = clinic.clinic_id;
-      } else {
-        const defaultClinic = await db.get<{ clinic_id: number }>(
-          'SELECT clinic_id FROM clinics WHERE verified = 1 AND is_active = 1 ORDER BY clinic_id ASC LIMIT 1'
-        );
-        resolvedClinicId = defaultClinic?.clinic_id ?? null;
-      }
-    }
-
     const passwordHash = hashPassword(password);
-    const nowIso = new Date().toISOString();
 
     const userId = await db.transaction(async (tx) => {
       const result = await tx.run(
         `INSERT INTO users (full_name, email, password_hash, phone_number, role, clinic_id, license_number, is_active)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
-        [
-          full_name.trim(),
-          normalizedEmail,
-          passwordHash,
-          phone_number?.trim() || null,
-          role,
-          resolvedClinicId,
-          role === 'vet' ? license_number?.trim() || 'PRC-DVM-PENDING' : null,
-        ]
+         VALUES (?, ?, ?, ?, 'owner', NULL, NULL, 1)`,
+        [full_name.trim(), normalizedEmail, passwordHash, phone_number?.trim() || null]
       );
 
       const newUserId = result.lastInsertRowid;
-
-      if (resolvedClinicId && role === 'vet') {
-        await tx.run(
-          `INSERT INTO veterinarian_clinic_assignments (
-            vet_id, clinic_id, is_primary, is_active, assigned_at, notes
-          ) VALUES (?, ?, 1, 1, ?, 'Self-registered clinic assignment')`,
-          [newUserId, resolvedClinicId, nowIso]
-        );
-      } else if (resolvedClinicId && role === 'staff') {
-        await tx.run(
-          `INSERT INTO clinic_staff_assignments (
-            user_id, clinic_id, role_title, permissions_json, is_primary, is_active, assigned_at
-          ) VALUES (?, ?, 'Clinic Staff', '{}', 1, 1, ?)`,
-          [newUserId, resolvedClinicId, nowIso]
-        );
-      }
 
       await recordAuditLog(tx, {
         recordType: 'user_account',
         recordId: newUserId,
         action: 'user_registered',
-        newValue: { full_name: full_name.trim(), email: normalizedEmail, role, clinic_id: resolvedClinicId },
-        actor: { user_id: newUserId, role },
-        clinicId: resolvedClinicId,
+        newValue: { full_name: full_name.trim(), email: normalizedEmail, role: 'owner' },
+        actor: { user_id: newUserId, role: 'owner' },
+        clinicId: null,
       });
 
       return newUserId;

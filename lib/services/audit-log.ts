@@ -118,10 +118,23 @@ export async function listAuditLogs(
     params.push(filters.dateTo);
   }
 
-  const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
-  const limit = Math.min(200, Math.max(1, Number(filters.limit ?? 100)));
+  const q = (filters.q || '').trim().toLowerCase();
+  if (q) {
+    const pattern = `%${q}%`;
+    clauses.push(
+      `(LOWER(CAST(a.record_id AS TEXT)) LIKE ? OR LOWER(a.record_type) LIKE ? OR LOWER(a.action) LIKE ? OR LOWER(COALESCE(u.full_name, '')) LIKE ? OR LOWER(COALESCE(p.name, '')) LIKE ? OR LOWER(COALESCE(c.clinic_name, '')) LIKE ? OR LOWER(COALESCE(a.new_value_json, '')) LIKE ? OR LOWER(COALESCE(a.previous_value_json, '')) LIKE ?)`
+    );
+    params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern);
+  }
 
-  const rows = await db.all<AuditLogEntry>(
+  const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const parsedLimit = Number(filters.limit ?? 100);
+  const limit = Math.min(
+    200,
+    Math.max(1, Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.floor(parsedLimit) : 100)
+  );
+
+  return db.all<AuditLogEntry>(
     `SELECT
        a.*,
        u.full_name as actor_name,
@@ -135,22 +148,5 @@ export async function listAuditLogs(
      ORDER BY a.created_at DESC, a.audit_id DESC
      LIMIT ?`,
     [...params, limit]
-  );
-
-  const q = (filters.q || '').trim().toLowerCase();
-  if (!q) {
-    return rows;
-  }
-
-  return rows.filter(
-    (r) =>
-      String(r.record_id).toLowerCase().includes(q) ||
-      String(r.record_type).toLowerCase().includes(q) ||
-      String(r.action).toLowerCase().includes(q) ||
-      String(r.actor_name || '').toLowerCase().includes(q) ||
-      String(r.pet_name || '').toLowerCase().includes(q) ||
-      String(r.clinic_name || '').toLowerCase().includes(q) ||
-      String(r.new_value_json || '').toLowerCase().includes(q) ||
-      String(r.previous_value_json || '').toLowerCase().includes(q)
   );
 }
