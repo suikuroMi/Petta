@@ -159,6 +159,23 @@ export const adminAssignPersonnelSchema = z.object({
   clinic_id: z.coerce.number().int().positive().nullable(),
 });
 
+export const clinicUpdateSchema = z.object({
+  clinic_name: z.string().trim().min(2, 'Clinic name is required'),
+  location: z.string().trim().min(2, 'Location/city is required'),
+  address_detail: z.string().trim().optional().nullable(),
+  contact_info: z.string().trim().min(5, 'Contact number is required'),
+  services_offered: z.string().trim().min(3, 'Services offered are required'),
+});
+
+export const adminUpdatePersonnelSchema = z.object({
+  full_name: z.string().trim().min(2, 'Full name is required'),
+  email: z.string().trim().email('Valid email address is required'),
+  phone_number: z.string().trim().optional().nullable(),
+  role: z.enum(['vet', 'staff']),
+  license_number: z.string().trim().optional().nullable(),
+  specialization: z.string().trim().optional().nullable(),
+});
+
 export type PetFormValues = z.input<typeof petSchema>;
 export type HealthRecordFormValues = z.input<typeof healthRecordSchema>;
 export type AppointmentBookingFormValues = z.input<typeof appointmentBookingSchema>;

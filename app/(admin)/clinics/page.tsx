@@ -39,6 +39,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Pencil,
   Plus,
   Search,
   Stethoscope,
@@ -88,6 +89,58 @@ export default function AdminClinicsVerificationPage() {
     setSelectedServices((prev) =>
       prev.includes(service) ? prev.filter((s) => s !== service) : [...prev, service]
     );
+  };
+
+  // Edit Clinic Modal state
+  const [editClinic, setEditClinic] = useState<AdminClinicRow | null>(null);
+  const [editClinicName, setEditClinicName] = useState('');
+  const [editLocation, setEditLocation] = useState('');
+  const [editAddressDetail, setEditAddressDetail] = useState('');
+  const [editContactInfo, setEditContactInfo] = useState('');
+  const [editSelectedServices, setEditSelectedServices] = useState<string[]>([]);
+  const [editServicesDropdownOpen, setEditServicesDropdownOpen] = useState(false);
+  const [editClinicError, setEditClinicError] = useState<string | null>(null);
+
+  const openEditClinic = (clinic: AdminClinicRow) => {
+    setEditClinic(clinic);
+    setEditClinicName(clinic.clinic_name);
+    setEditLocation(clinic.location);
+    setEditAddressDetail(clinic.address_detail || '');
+    setEditContactInfo(clinic.contact_info);
+    setEditSelectedServices(
+      clinic.services_offered
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    );
+    setEditClinicError(null);
+  };
+
+  const toggleEditService = (service: string) => {
+    setEditSelectedServices((prev) =>
+      prev.includes(service) ? prev.filter((s) => s !== service) : [...prev, service]
+    );
+  };
+
+  // Edit Personnel Modal state
+  const [editPerson, setEditPerson] = useState<User | null>(null);
+  const [editPersonName, setEditPersonName] = useState('');
+  const [editPersonEmail, setEditPersonEmail] = useState('');
+  const [editPersonPhone, setEditPersonPhone] = useState('');
+  const [editPersonRole, setEditPersonRole] = useState<'vet' | 'staff'>('vet');
+  const [editPersonLicense, setEditPersonLicense] = useState('');
+  const [editPersonSpec, setEditPersonSpec] = useState('');
+  const [editPersonError, setEditPersonError] = useState<string | null>(null);
+
+  const openEditPerson = (person: User) => {
+    setEditPerson(person);
+    setEditPersonName(person.full_name);
+    setEditPersonEmail(person.email);
+    setEditPersonPhone(person.phone_number || '');
+    setEditPersonRole(person.role === 'staff' ? 'staff' : 'vet');
+    setEditPersonLicense(person.license_number || '');
+    setEditPersonSpec(person.specialization || '');
+    setEditPersonError(null);
   };
 
   // Clinic Personnel Modal state
@@ -158,6 +211,55 @@ export default function AdminClinicsVerificationPage() {
     },
     onError: (err) => {
       setErrorMsg(getApiErrorMessage(err, 'Failed to register clinic'));
+    },
+  });
+
+  const updateClinicMutation = useMutation({
+    mutationFn: async () => {
+      if (!editClinic) return;
+      return (
+        await api.patch(`/admin/clinics/${editClinic.clinic_id}`, {
+          clinic_name: editClinicName,
+          location: editLocation,
+          address_detail: editAddressDetail || null,
+          contact_info: editContactInfo,
+          services_offered: editSelectedServices.join(', '),
+        })
+      ).data;
+    },
+    onSuccess: () => {
+      setEditClinic(null);
+      setEditClinicError(null);
+      queryClient.invalidateQueries({ queryKey: ['admin-clinics'] });
+      queryClient.invalidateQueries({ queryKey: ['clinics'] });
+    },
+    onError: (err) => {
+      setEditClinicError(getApiErrorMessage(err, 'Failed to update clinic'));
+    },
+  });
+
+  const updatePersonnelMutation = useMutation({
+    mutationFn: async () => {
+      if (!editPerson) return;
+      return (
+        await api.patch(`/admin/users/${editPerson.user_id}`, {
+          full_name: editPersonName,
+          email: editPersonEmail,
+          phone_number: editPersonPhone || null,
+          role: editPersonRole,
+          license_number: editPersonRole === 'vet' ? editPersonLicense || null : null,
+          specialization: editPersonRole === 'vet' ? editPersonSpec || null : null,
+        })
+      ).data;
+    },
+    onSuccess: () => {
+      setEditPerson(null);
+      setEditPersonError(null);
+      queryClient.invalidateQueries({ queryKey: ['admin-personnel'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-clinics'] });
+    },
+    onError: (err) => {
+      setEditPersonError(getApiErrorMessage(err, 'Failed to update personnel'));
     },
   });
 
@@ -425,6 +527,15 @@ export default function AdminClinicsVerificationPage() {
                             size="sm"
                             variant="outline"
                             className="h-8 text-xs"
+                            title="Edit Clinic"
+                            onClick={() => openEditClinic(clinic)}
+                          >
+                            <Pencil className="h-3.5 w-3.5" /> Edit
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-8 text-xs"
                             onClick={() => {
                               setStaffError(null);
                               setAssignEmailInput('');
@@ -527,6 +638,16 @@ export default function AdminClinicsVerificationPage() {
                                 <Button
                                   size="sm"
                                   variant="outline"
+                                  className="h-8 w-8 p-0"
+                                  title="Edit Clinic"
+                                  aria-label={`Edit ${clinic.clinic_name}`}
+                                  onClick={() => openEditClinic(clinic)}
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
                                   className="h-8 text-xs"
                                   onClick={() => {
                                     setStaffError(null);
@@ -597,9 +718,21 @@ export default function AdminClinicsVerificationPage() {
                       >
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="font-bold text-slate-900">{vet.full_name}</span>
-                          <Badge variant="default" className="text-[10px]">
-                            Veterinarian
-                          </Badge>
+                          <div className="flex items-center gap-1.5">
+                            <Badge variant="default" className="text-[10px]">
+                              Veterinarian
+                            </Badge>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 w-7 p-0"
+                              title="Edit Veterinarian"
+                              aria-label={`Edit ${vet.full_name}`}
+                              onClick={() => openEditPerson(vet)}
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </Button>
+                          </div>
                         </div>
                         <p className="text-[11px] text-slate-600">
                           Assigned:{' '}
@@ -633,6 +766,7 @@ export default function AdminClinicsVerificationPage() {
                           <TableHead>Assigned Clinic</TableHead>
                           <TableHead>License / Specialization</TableHead>
                           <TableHead>Contact</TableHead>
+                          <TableHead className="text-right">Action</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -670,6 +804,18 @@ export default function AdminClinicsVerificationPage() {
                                 </span>
                               )}
                             </TableCell>
+                            <TableCell className="text-right">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-8 w-8 p-0"
+                                title="Edit Veterinarian"
+                                aria-label={`Edit ${vet.full_name}`}
+                                onClick={() => openEditPerson(vet)}
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </Button>
+                            </TableCell>
                           </TableRow>
                         ))}
                       </TableBody>
@@ -700,9 +846,21 @@ export default function AdminClinicsVerificationPage() {
                       >
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="font-bold text-slate-900">{member.full_name}</span>
-                          <Badge variant="outline" className="text-[10px]">
-                            Clinic Staff
-                          </Badge>
+                          <div className="flex items-center gap-1.5">
+                            <Badge variant="outline" className="text-[10px]">
+                              Clinic Staff
+                            </Badge>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 w-7 p-0"
+                              title="Edit Staff"
+                              aria-label={`Edit ${member.full_name}`}
+                              onClick={() => openEditPerson(member)}
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </Button>
+                          </div>
                         </div>
                         <p className="text-[11px] text-slate-600">
                           Assigned:{' '}
@@ -730,6 +888,7 @@ export default function AdminClinicsVerificationPage() {
                           <TableHead>Role</TableHead>
                           <TableHead>Assigned Clinic</TableHead>
                           <TableHead>Contact</TableHead>
+                          <TableHead className="text-right">Action</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -764,6 +923,18 @@ export default function AdminClinicsVerificationPage() {
                                   {member.phone_number}
                                 </span>
                               )}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-8 w-8 p-0"
+                                title="Edit Staff"
+                                aria-label={`Edit ${member.full_name}`}
+                                onClick={() => openEditPerson(member)}
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </Button>
                             </TableCell>
                           </TableRow>
                         ))}
@@ -1158,6 +1329,242 @@ export default function AdminClinicsVerificationPage() {
               </div>
             </form>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Clinic Dialog */}
+      <Dialog open={!!editClinic} onOpenChange={(open) => !open && setEditClinic(null)}>
+        <DialogContent className="w-[min(92vw,32rem)] max-h-[88dvh] overflow-y-auto overflow-x-hidden">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Pencil className="h-4 w-4 text-emerald-600" />
+              Edit Clinic Record
+            </DialogTitle>
+          </DialogHeader>
+
+          {editClinicError && (
+            <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{editClinicError}</span>
+            </div>
+          )}
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (editSelectedServices.length === 0) {
+                setEditClinicError('Please select at least one service offered.');
+                return;
+              }
+              setEditClinicError(null);
+              updateClinicMutation.mutate();
+            }}
+            className="space-y-3.5 text-xs min-w-0 w-full"
+          >
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Facility Name *</Label>
+              <Input
+                value={editClinicName}
+                onChange={(e) => setEditClinicName(e.target.value)}
+                required
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">City / Municipality *</Label>
+                <Input
+                  value={editLocation}
+                  onChange={(e) => setEditLocation(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Contact *</Label>
+                <Input
+                  value={editContactInfo}
+                  onChange={(e) => setEditContactInfo(e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Street Address</Label>
+              <Input
+                value={editAddressDetail}
+                onChange={(e) => setEditAddressDetail(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1 min-w-0">
+              <Label className="text-xs font-semibold">Services Offered *</Label>
+              <Popover open={editServicesDropdownOpen} onOpenChange={setEditServicesDropdownOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full min-w-0 max-w-full justify-between h-9 px-3 text-xs font-normal bg-white overflow-hidden"
+                  >
+                    <span className="truncate text-left flex-1 min-w-0">
+                      {editSelectedServices.length > 0
+                        ? editSelectedServices.join(', ')
+                        : 'Select services offered...'}
+                    </span>
+                    <ChevronDown className="h-3.5 w-3.5 text-slate-400 shrink-0 ml-2" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent
+                  align="start"
+                  className="w-[var(--radix-popover-trigger-width)] p-1.5"
+                >
+                  <div className="space-y-0.5 max-h-56 overflow-y-auto">
+                    {Array.from(
+                      new Set([...STANDARD_CLINIC_SERVICES, ...editSelectedServices])
+                    ).map((service) => {
+                      const checked = editSelectedServices.includes(service);
+                      return (
+                        <button
+                          key={service}
+                          type="button"
+                          onClick={() => toggleEditService(service)}
+                          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-xs text-left hover:bg-slate-100 transition-colors cursor-pointer"
+                        >
+                          <span
+                            className={
+                              checked
+                                ? 'w-4 h-4 rounded border border-emerald-600 bg-emerald-600 text-white flex items-center justify-center shrink-0'
+                                : 'w-4 h-4 rounded border border-slate-300 bg-white flex items-center justify-center shrink-0'
+                            }
+                          >
+                            {checked && <Check className="h-3 w-3" />}
+                          </span>
+                          <span className="text-slate-800">{service}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </PopoverContent>
+              </Popover>
+              <p className="text-[10px] text-slate-400">
+                {editSelectedServices.length} service
+                {editSelectedServices.length === 1 ? '' : 's'} selected
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setEditClinic(null)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" disabled={updateClinicMutation.isPending}>
+                {updateClinicMutation.isPending ? 'Saving...' : 'Save Changes'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Personnel Dialog */}
+      <Dialog open={!!editPerson} onOpenChange={(open) => !open && setEditPerson(null)}>
+        <DialogContent className="w-[min(92vw,32rem)] max-h-[88dvh] overflow-y-auto overflow-x-hidden">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Pencil className="h-4 w-4 text-emerald-600" />
+              Edit Personnel Record
+            </DialogTitle>
+          </DialogHeader>
+
+          {editPersonError && (
+            <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{editPersonError}</span>
+            </div>
+          )}
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setEditPersonError(null);
+              updatePersonnelMutation.mutate();
+            }}
+            className="space-y-3.5 text-xs min-w-0 w-full"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Full Name *</Label>
+                <Input
+                  value={editPersonName}
+                  onChange={(e) => setEditPersonName(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Role *</Label>
+                <Select
+                  value={editPersonRole}
+                  onValueChange={(v) => setEditPersonRole(v as 'vet' | 'staff')}
+                >
+                  <SelectTrigger className="h-9 text-xs bg-white">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="vet">Attending Veterinarian (Vet)</SelectItem>
+                    <SelectItem value="staff">Clinic Staff / Reception</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Email *</Label>
+                <Input
+                  type="email"
+                  value={editPersonEmail}
+                  onChange={(e) => setEditPersonEmail(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Phone Number</Label>
+                <Input
+                  value={editPersonPhone}
+                  onChange={(e) => setEditPersonPhone(e.target.value)}
+                />
+              </div>
+              {editPersonRole === 'vet' && (
+                <>
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold">PRC License Number</Label>
+                    <Input
+                      value={editPersonLicense}
+                      onChange={(e) => setEditPersonLicense(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs font-semibold">Specialization</Label>
+                    <Input
+                      value={editPersonSpec}
+                      onChange={(e) => setEditPersonSpec(e.target.value)}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setEditPerson(null)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" disabled={updatePersonnelMutation.isPending}>
+                {updatePersonnelMutation.isPending ? 'Saving...' : 'Save Changes'}
+              </Button>
+            </div>
+          </form>
         </DialogContent>
       </Dialog>
     </div>
