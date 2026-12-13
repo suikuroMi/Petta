@@ -348,7 +348,7 @@ export default function AdminClinicsVerificationPage() {
 
       {/* Register Partner Clinic Dialog */}
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
-        <DialogContent className="w-[min(calc(100vw-2rem),30rem)] max-h-[85dvh] overflow-y-auto">
+        <DialogContent className="w-[min(92vw,32rem)] max-h-[88dvh] overflow-y-auto overflow-x-hidden">
           <DialogHeader>
             <DialogTitle>Register Partner Clinic</DialogTitle>
           </DialogHeader>
@@ -370,7 +370,7 @@ export default function AdminClinicsVerificationPage() {
               setErrorMsg(null);
               createClinicMutation.mutate();
             }}
-            className="space-y-3.5 text-xs"
+            className="space-y-3.5 text-xs min-w-0 w-full"
           >
             <div className="space-y-1">
               <Label className="text-xs font-semibold">Facility Name *</Label>
@@ -409,16 +409,16 @@ export default function AdminClinicsVerificationPage() {
                 placeholder="Building, street, barangay..."
               />
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1 min-w-0">
               <Label className="text-xs font-semibold">Services Offered *</Label>
               <Popover open={servicesDropdownOpen} onOpenChange={setServicesDropdownOpen}>
                 <PopoverTrigger asChild>
                   <Button
                     type="button"
                     variant="outline"
-                    className="w-full justify-between h-9 px-3 text-xs font-normal bg-white"
+                    className="w-full min-w-0 max-w-full justify-between h-9 px-3 text-xs font-normal bg-white overflow-hidden"
                   >
-                    <span className="truncate text-left">
+                    <span className="truncate text-left flex-1 min-w-0">
                       {selectedServices.length > 0
                         ? selectedServices.join(', ')
                         : 'Select services offered...'}
