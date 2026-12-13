@@ -80,13 +80,15 @@ export const petSchema = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date of birth (YYYY-MM-DD) is required')
     .refine(isNotFutureDate, 'Date of birth cannot be in the future'),
-  current_weight_kg: z
-    .union([z.coerce.number(), z.literal(''), z.null(), z.undefined()])
-    .transform((v) => (v === '' || v === null || v === undefined ? undefined : Number(v)))
-    .refine((v) => v === undefined || (Number.isFinite(v) && v > 0 && v <= 500), {
-      message: 'Weight must be between 0.01 and 500 kg',
-    })
-    .optional(),
+  current_weight_kg: z.preprocess(
+    (v) => (v === '' || v === null || v === undefined ? undefined : v),
+    z.coerce
+      .number({ invalid_type_error: 'Weight must be a valid number' })
+      .refine((v) => Number.isFinite(v) && v > 0 && v <= 500, {
+        message: 'Weight must be between 0.01 and 500 kg',
+      })
+      .optional()
+  ),
   allergies: z.string().trim().max(300).optional(),
   microchip_id: z.string().trim().max(64).optional(),
 });
@@ -113,20 +115,24 @@ export const healthRecordSchema = z
     date_administered: z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date administered (YYYY-MM-DD) is required'),
-    weight_kg: z
-      .union([z.coerce.number(), z.literal(''), z.null(), z.undefined()])
-      .transform((v) => (v === '' || v === null || v === undefined ? undefined : Number(v)))
-      .refine((v) => v === undefined || (Number.isFinite(v) && v > 0 && v <= 500), {
-        message: 'Weight must be between 0.01 and 500 kg',
-      })
-      .optional(),
-    temperature_c: z
-      .union([z.coerce.number(), z.literal(''), z.null(), z.undefined()])
-      .transform((v) => (v === '' || v === null || v === undefined ? undefined : Number(v)))
-      .refine((v) => v === undefined || (Number.isFinite(v) && v >= 30 && v <= 45), {
-        message: 'Temperature must be between 30°C and 45°C',
-      })
-      .optional(),
+    weight_kg: z.preprocess(
+      (v) => (v === '' || v === null || v === undefined ? undefined : v),
+      z.coerce
+        .number({ invalid_type_error: 'Weight must be a valid number' })
+        .refine((v) => Number.isFinite(v) && v > 0 && v <= 500, {
+          message: 'Weight must be between 0.01 and 500 kg',
+        })
+        .optional()
+    ),
+    temperature_c: z.preprocess(
+      (v) => (v === '' || v === null || v === undefined ? undefined : v),
+      z.coerce
+        .number({ invalid_type_error: 'Temperature must be a valid number' })
+        .refine((v) => Number.isFinite(v) && v >= 30 && v <= 45, {
+          message: 'Temperature must be between 30°C and 45°C',
+        })
+        .optional()
+    ),
     clinical_findings: z.string().trim().optional(),
     diagnosis: z.string().trim().optional(),
     treatment_plan: z.string().trim().optional(),

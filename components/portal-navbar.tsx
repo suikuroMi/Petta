@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils';
 
 interface NavLinkItem {
   label: string;
+  shortLabel?: string;
   href: string;
 }
 
@@ -82,23 +83,23 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
 
   return (
     <>
-      <header className="no-print bg-white/95 backdrop-blur-md border-b border-slate-200 px-[clamp(0.75rem,3vw,1.5rem)] py-[clamp(0.5rem,1.5vh,0.75rem)] flex items-center justify-between sticky top-0 z-30 w-full max-w-[100vw]">
-        <div className="flex items-center gap-5">
+      <header className="no-print bg-white/95 backdrop-blur-md border-b border-slate-200 px-[clamp(0.75rem,3vw,1.5rem)] py-[clamp(0.5rem,1.5vh,0.75rem)] flex items-center justify-between gap-2 sticky top-0 z-30 w-full max-w-[100vw]">
+        <div className="flex items-center gap-3 lg:gap-5 min-w-0">
           <Link
             href="/"
-            className="text-lg md:text-xl font-bold text-emerald-600 tracking-tight flex items-center gap-1.5"
+            className="text-lg md:text-xl font-bold text-emerald-600 tracking-tight flex items-center gap-1.5 shrink-0"
           >
             <span aria-hidden="true">🐾</span>
             <span>Petta</span>
           </Link>
 
           {portalTag && (
-            <span className="text-[10px] bg-slate-100 border border-slate-200 text-slate-700 font-bold px-2 py-0.5 rounded uppercase tracking-wider">
+            <span className="hidden sm:inline-block text-xs bg-slate-100 border border-slate-200 text-slate-700 font-bold px-2 py-0.5 rounded uppercase tracking-wider shrink-0">
               {portalTag}
             </span>
           )}
 
-          <nav className="hidden md:flex items-center gap-4 lg:gap-5 text-sm font-medium">
+          <nav className="hidden md:flex items-center gap-3 lg:gap-5 text-xs lg:text-sm font-medium min-w-0">
             {navItems.map((item) => {
               const active =
                 pathname === item.href ||
@@ -123,7 +124,7 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
           </nav>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2 shrink-0">
           {user && (
             <>
               <Popover>
@@ -131,7 +132,7 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
                   <button
                     type="button"
                     className={cn(
-                      'relative p-2 rounded-lg border hover:bg-slate-50 cursor-pointer',
+                      'relative min-w-[44px] min-h-[44px] p-2.5 rounded-lg border hover:bg-slate-50 cursor-pointer flex items-center justify-center',
                       hasCriticalAlert
                         ? 'border-red-300 bg-red-50/70 text-red-700'
                         : 'border-slate-200 text-slate-600'
@@ -142,7 +143,7 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
                     {totalBadgeCount > 0 && (
                       <span
                         className={cn(
-                          'absolute -top-1 -right-1 h-4 min-w-4 px-1 rounded-full text-white text-[10px] font-bold flex items-center justify-center',
+                          'absolute -top-1 -right-1 h-4 min-w-4 px-1 rounded-full text-white text-xs font-bold flex items-center justify-center',
                           hasCriticalAlert ? 'bg-red-600' : 'bg-amber-500'
                         )}
                       >
@@ -241,13 +242,13 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
                 <PopoverTrigger asChild>
                   <button
                     type="button"
-                    className="flex items-center gap-2 pl-2.5 pr-1.5 py-1 rounded-full bg-slate-100 border border-slate-200 hover:bg-slate-200/70 transition-colors cursor-pointer"
+                    className="flex items-center gap-2 min-h-[44px] px-2 py-1 rounded-full bg-slate-100 border border-slate-200 hover:bg-slate-200/70 transition-colors cursor-pointer"
+                    aria-label={user.full_name}
                   >
-                    <span className="text-xs font-medium text-slate-700 hidden sm:inline">
+                    <span className="text-xs font-medium text-slate-700 hidden xl:inline whitespace-nowrap">
                       {user.full_name}
-                      {user.clinic_name ? ` • ${user.clinic_name}` : ''}
                     </span>
-                    <div className="w-7 h-7 rounded-full bg-emerald-600 text-white font-bold flex items-center justify-center text-[11px]">
+                    <div className="w-7 h-7 rounded-full bg-emerald-600 text-white font-bold flex items-center justify-center text-xs shrink-0">
                       {getInitials(user.full_name)}
                     </div>
                   </button>
@@ -291,7 +292,10 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
         </div>
       </header>
 
-      <nav className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 flex items-center justify-around py-[clamp(0.375rem,1vh,0.625rem)] px-1 w-full max-w-[100vw] shadow-lg overflow-x-auto">
+      <nav
+        className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 grid py-1 px-1 w-full max-w-[100vw] shadow-lg"
+        style={{ gridTemplateColumns: `repeat(${Math.max(1, navItems.length)}, minmax(0, 1fr))` }}
+      >
         {navItems.map((item) => {
           const active =
             pathname === item.href ||
@@ -303,12 +307,12 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
               key={item.href}
               href={item.href}
               className={cn(
-                'flex flex-col items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 border-b-2 transition-all shrink-0',
-                active ? 'text-emerald-600 font-bold border-emerald-600' : 'text-slate-500 border-transparent'
+                'flex flex-col items-center justify-center gap-0.5 text-xs font-medium min-h-[44px] px-1 py-1 border-b-2 transition-all text-center',
+                active ? 'text-emerald-600 font-bold border-emerald-600' : 'text-slate-600 border-transparent'
               )}
             >
-              {portalTag ? <Shield className="h-4 w-4" /> : <PawPrint className="h-4 w-4" />}
-              <span className="truncate max-w-[68px]">{item.label}</span>
+              {portalTag ? <Shield className="h-4 w-4 shrink-0" /> : <PawPrint className="h-4 w-4 shrink-0" />}
+              <span className="leading-tight whitespace-nowrap">{item.shortLabel || item.label}</span>
             </Link>
           );
         })}

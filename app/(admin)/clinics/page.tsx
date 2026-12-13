@@ -574,7 +574,111 @@ export default function AdminClinicsGovernancePage() {
             {clinicsLoading ? (
               <div className="py-6 text-center text-xs text-slate-500">Loading clinics...</div>
             ) : (
-              <Table>
+              <>
+                <div className="md:hidden space-y-3">
+                  {filteredClinics.map((clinic) => (
+                    <div
+                      key={clinic.clinic_id}
+                      className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900">
+                            #{clinic.clinic_id} {clinic.clinic_name}
+                          </div>
+                          <div className="text-xs text-slate-600">
+                            {clinic.location} • {clinic.contact_info}
+                          </div>
+                          {clinic.email && (
+                            <div className="text-xs text-slate-500">{clinic.email}</div>
+                          )}
+                        </div>
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          {clinic.verified ? (
+                            <Badge variant="default">Verified</Badge>
+                          ) : (
+                            <Badge
+                              variant="outline"
+                              className="bg-amber-50 text-amber-700 border-amber-200"
+                            >
+                              Pending
+                            </Badge>
+                          )}
+                          <Badge
+                            variant="outline"
+                            className={
+                              clinic.is_active !== false
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-red-50 text-red-700 border-red-200'
+                            }
+                          >
+                            {clinic.is_active !== false ? 'Active' : 'Inactive'}
+                          </Badge>
+                        </div>
+                      </div>
+                      <p className="text-xs text-slate-600 line-clamp-2">
+                        {clinic.services_offered}
+                      </p>
+                      <div className="text-xs text-slate-500 flex flex-wrap gap-x-3 gap-y-1">
+                        <span>{clinic.operating_hours || 'Mon-Sat 08:30 AM - 05:30 PM'}</span>
+                        <span>
+                          {clinic.vet_count ?? 0} Vets • {clinic.staff_count ?? 0} Staff
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-9 text-xs"
+                          onClick={() => setDetailClinic(clinic)}
+                        >
+                          <Eye className="h-3.5 w-3.5" /> Details
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-9 text-xs"
+                          onClick={() => openEditClinic(clinic)}
+                        >
+                          <Pencil className="h-3.5 w-3.5" /> Edit
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-9 text-xs"
+                          onClick={() =>
+                            toggleClinicFlagsMutation.mutate({
+                              clinic_id: clinic.clinic_id,
+                              verified: !clinic.verified,
+                            })
+                          }
+                        >
+                          {clinic.verified ? 'Unverify' : 'Verify'}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className={cn(
+                            'h-9 text-xs',
+                            clinic.is_active !== false
+                              ? 'text-red-600 border-red-200 hover:bg-red-50'
+                              : 'text-emerald-700 border-emerald-200 hover:bg-emerald-50'
+                          )}
+                          onClick={() =>
+                            toggleClinicFlagsMutation.mutate({
+                              clinic_id: clinic.clinic_id,
+                              is_active: clinic.is_active === false,
+                            })
+                          }
+                        >
+                          {clinic.is_active !== false ? 'Deactivate' : 'Activate'}
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="hidden md:block">
+                  <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Facility</TableHead>
@@ -703,6 +807,8 @@ export default function AdminClinicsGovernancePage() {
                   ))}
                 </TableBody>
               </Table>
+                </div>
+              </>
             )}
           </CardContent>
         </Card>
@@ -722,7 +828,92 @@ export default function AdminClinicsGovernancePage() {
               {personnelLoading ? (
                 <div className="py-6 text-center text-xs text-slate-500">Loading staff...</div>
               ) : (
-                <Table>
+                <>
+                  <div className="md:hidden space-y-3">
+                    {staffList.map((staff) => (
+                      <div
+                        key={staff.user_id}
+                        className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2 text-xs"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="font-bold text-slate-900">{staff.full_name}</div>
+                            <div className="text-slate-600">{staff.email}</div>
+                            {staff.phone_number && (
+                              <div className="text-slate-500">{staff.phone_number}</div>
+                            )}
+                          </div>
+                          <Badge
+                            variant="outline"
+                            className={
+                              staff.is_active !== false
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-red-50 text-red-700 border-red-200'
+                            }
+                          >
+                            {staff.is_active !== false ? 'Active' : 'Inactive'}
+                          </Badge>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {staff.assigned_clinics && staff.assigned_clinics.length > 0 ? (
+                            staff.assigned_clinics.map((ac) => (
+                              <Badge key={ac.clinic_id} variant="outline" className="text-xs">
+                                {ac.clinic_name}
+                                {ac.is_primary ? ' (Primary)' : ''}
+                              </Badge>
+                            ))
+                          ) : (
+                            <span className="text-slate-400">Unassigned</span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-9 text-xs"
+                            onClick={() => openEditPerson(staff)}
+                          >
+                            <Pencil className="h-3.5 w-3.5" /> Edit
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-9 text-xs"
+                            disabled={staff.is_active === false}
+                            onClick={() => {
+                              setAssignTarget(staff);
+                              setAssignClinicId(
+                                activeClinics[0] ? String(activeClinics[0].clinic_id) : ''
+                              );
+                              setAssignError(null);
+                            }}
+                          >
+                            Assign Clinic
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className={cn(
+                              'h-9 text-xs',
+                              staff.is_active !== false
+                                ? 'text-red-600 border-red-200'
+                                : 'text-emerald-700 border-emerald-200'
+                            )}
+                            onClick={() =>
+                              togglePersonActiveMutation.mutate({
+                                user_id: staff.user_id,
+                                is_active: staff.is_active === false,
+                              })
+                            }
+                          >
+                            {staff.is_active !== false ? 'Deactivate' : 'Activate'}
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="hidden md:block">
+                    <Table>
                   <TableHeader>
                     <TableRow>
                       <TableHead>Name &amp; Contact</TableHead>
@@ -825,6 +1016,8 @@ export default function AdminClinicsGovernancePage() {
                     ))}
                   </TableBody>
                 </Table>
+                  </div>
+                </>
               )}
             </CardContent>
           </Card>
@@ -894,7 +1087,91 @@ export default function AdminClinicsGovernancePage() {
               </Button>
             </CardHeader>
             <CardContent>
-              <Table>
+              <div className="md:hidden space-y-3">
+                {vetsList.map((vet) => (
+                  <div
+                    key={vet.user_id}
+                    className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-slate-900">{vet.full_name}</div>
+                        <div className="text-slate-600">{vet.email}</div>
+                        <div className="font-mono text-slate-500">
+                          {vet.license_number || 'Pending PRC'} • {vet.specialization || 'General Practice'}
+                        </div>
+                      </div>
+                      <Badge
+                        variant="outline"
+                        className={
+                          vet.is_active !== false
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-red-50 text-red-700 border-red-200'
+                        }
+                      >
+                        {vet.is_active !== false ? 'Active' : 'Inactive'}
+                      </Badge>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {vet.assigned_clinics && vet.assigned_clinics.length > 0 ? (
+                        vet.assigned_clinics.map((ac) => (
+                          <Badge key={ac.clinic_id} variant="outline" className="text-xs">
+                            {ac.clinic_name}
+                            {ac.is_primary ? ' (Primary)' : ''}
+                          </Badge>
+                        ))
+                      ) : (
+                        <span className="text-slate-400">Unassigned</span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-9 text-xs"
+                        onClick={() => openEditPerson(vet)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" /> Edit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-9 text-xs"
+                        disabled={vet.is_active === false}
+                        onClick={() => {
+                          setAssignTarget(vet);
+                          setAssignClinicId(
+                            activeClinics[0] ? String(activeClinics[0].clinic_id) : ''
+                          );
+                          setAssignError(null);
+                        }}
+                      >
+                        Assign Clinic
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className={cn(
+                          'h-9 text-xs',
+                          vet.is_active !== false
+                            ? 'text-red-600 border-red-200'
+                            : 'text-emerald-700 border-emerald-200'
+                        )}
+                        onClick={() =>
+                          togglePersonActiveMutation.mutate({
+                            user_id: vet.user_id,
+                            is_active: vet.is_active === false,
+                          })
+                        }
+                      >
+                        {vet.is_active !== false ? 'Deactivate' : 'Activate'}
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="hidden md:block">
+                <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Veterinarian</TableHead>
@@ -997,6 +1274,7 @@ export default function AdminClinicsGovernancePage() {
                   ))}
                 </TableBody>
               </Table>
+              </div>
             </CardContent>
           </Card>
 

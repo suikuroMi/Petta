@@ -4,10 +4,10 @@ import { PortalNavbar } from '@/components/portal-navbar';
 import { AuthGuard } from '@/components/auth-guard';
 
 const OWNER_NAV = [
-  { label: 'Dashboard', href: '/overview' },
-  { label: 'My Pets', href: '/pets' },
-  { label: 'Appointments', href: '/appointments' },
-  { label: 'Care Assistant', href: '/assistant' },
+  { label: 'Dashboard', shortLabel: 'Home', href: '/overview' },
+  { label: 'My Pets', shortLabel: 'Pets', href: '/pets' },
+  { label: 'Appointments', shortLabel: 'Visits', href: '/appointments' },
+  { label: 'Care Assistant', shortLabel: 'AI Care', href: '/assistant' },
 ];
 
 export default function OwnerLayout({ children }: { children: React.ReactNode }) {

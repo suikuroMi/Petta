@@ -4,10 +4,10 @@ import { PortalNavbar } from '@/components/portal-navbar';
 import { AuthGuard } from '@/components/auth-guard';
 
 const ADMIN_NAV = [
-  { label: 'Clinic Governance', href: '/clinics' },
-  { label: 'AI Monitoring', href: '/ai-monitoring' },
-  { label: 'Audit History', href: '/audit-history' },
-  { label: 'Queue Monitor', href: '/dashboard' },
+  { label: 'Clinic Governance', shortLabel: 'Clinics', href: '/clinics' },
+  { label: 'AI Monitoring', shortLabel: 'AI Flags', href: '/ai-monitoring' },
+  { label: 'Audit History', shortLabel: 'History', href: '/audit-history' },
+  { label: 'Queue Monitor', shortLabel: 'Queue', href: '/dashboard' },
 ];
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {

@@ -246,7 +246,7 @@ export function PetWeightHistory({
             {chronological.length > 0 ? `${minW} – ${maxW} kg` : '—'}
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            Across {records.length} historical entry{records.length === 1 ? '' : 's'}
+            Across {records.length} historical {records.length === 1 ? 'entry' : 'entries'}
           </p>
         </div>
 

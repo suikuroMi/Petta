@@ -4,11 +4,11 @@ import { PortalNavbar } from '@/components/portal-navbar';
 import { AuthGuard } from '@/components/auth-guard';
 
 const CLINIC_NAV = [
-  { label: 'Queue Dashboard', href: '/dashboard' },
-  { label: 'AI Alerts', href: '/alerts' },
-  { label: 'Patient Ledger', href: '/records' },
-  { label: 'Capacity & Schedules', href: '/schedule' },
-  { label: 'Record History', href: '/history' },
+  { label: 'Queue Dashboard', shortLabel: 'Queue', href: '/dashboard' },
+  { label: 'AI Alerts', shortLabel: 'Alerts', href: '/alerts' },
+  { label: 'Patient Ledger', shortLabel: 'Records', href: '/records' },
+  { label: 'Capacity & Schedules', shortLabel: 'Schedule', href: '/schedule' },
+  { label: 'Record History', shortLabel: 'History', href: '/history' },
 ];
 
 export default function ClinicLayout({ children }: { children: React.ReactNode }) {
