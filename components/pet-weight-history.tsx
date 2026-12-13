@@ -112,8 +112,8 @@ export function PetWeightHistory({
   const chartCoords = chronological.map((r, idx) => {
     const x =
       chronological.length === 1
-        ? 260
-        : 44 + (idx / (chronological.length - 1)) * 432;
+        ? 250
+        : 46 + (idx / (chronological.length - 1)) * 416;
     const y = 136 - ((r.weight_kg - chartMin) / chartRange) * 108;
     return { x, y, record: r };
   });
@@ -298,10 +298,10 @@ export function PetWeightHistory({
             No historical weight measurements recorded yet.
           </div>
         ) : (
-          <div className="w-full overflow-x-auto">
+          <div className="w-full">
             <svg
               viewBox="0 0 500 164"
-              className="w-full min-w-[340px] h-44 select-none"
+              className="w-full h-44 select-none"
               role="img"
               aria-label={`Weight progression chart for ${pet.name}`}
             >

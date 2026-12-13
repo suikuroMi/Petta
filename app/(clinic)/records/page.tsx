@@ -5,7 +5,8 @@ import { useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/hooks/use-auth';
-import { formatAge, formatDateDisplay, getSpeciesEmoji } from '@/lib/format';
+import { formatAge, formatDateDisplay } from '@/lib/format';
+import { SpeciesAvatar } from '@/components/ui/species-badge';
 import type { HealthRecord, Pet, SharedChatSummary } from '@/types';
 import { AppendRecordModal } from '@/components/append-record-modal';
 import { PetWeightHistory } from '@/components/pet-weight-history';
@@ -21,6 +22,7 @@ type RecordsTab = 'ledger' | 'weights' | 'history';
 function ClinicalRecordsContent() {
   const searchParams = useSearchParams();
   const initialPetId = searchParams.get('petId');
+  const initialTab = searchParams.get('tab');
   const { data: user } = useAuth();
 
   const [queryText, setQueryText] = useState('');
@@ -28,7 +30,9 @@ function ClinicalRecordsContent() {
   const [selectedPetIdState, setSelectedPetIdState] = useState<number | null>(
     initialPetId ? Number(initialPetId) : null
   );
-  const [activeTab, setActiveTab] = useState<RecordsTab>('ledger');
+  const [activeTab, setActiveTab] = useState<RecordsTab>(
+    initialTab === 'weights' || initialTab === 'history' ? initialTab : 'ledger'
+  );
   const [modalOpen, setModalOpen] = useState(false);
 
   const { data: pets = [], isLoading: petsLoading } = useQuery<Pet[]>({
@@ -136,9 +140,7 @@ function ClinicalRecordsContent() {
                         : 'border-slate-200 hover:bg-slate-50'
                     )}
                   >
-                    <div className="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center text-xl shrink-0">
-                      {getSpeciesEmoji(p.species)}
-                    </div>
+                    <SpeciesAvatar species={p.species} size="sm" />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-bold text-slate-900 truncate">
@@ -173,9 +175,7 @@ function ClinicalRecordsContent() {
               <Card>
                 <CardContent className="p-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                   <div className="flex items-center gap-4">
-                    <div className="w-14 h-14 rounded-2xl bg-amber-100 flex items-center justify-center text-3xl shrink-0">
-                      {getSpeciesEmoji(pet.species)}
-                    </div>
+                    <SpeciesAvatar species={pet.species} size="md" />
                     <div>
                       <h2 className="text-lg font-bold text-slate-900">
                         {pet.name} <span className="text-xs font-mono text-slate-400">#{pet.pet_id}</span>

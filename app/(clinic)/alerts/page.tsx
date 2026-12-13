@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import { api, getApiErrorMessage } from '@/lib/api';
@@ -15,8 +16,27 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { AlertTriangle, Bell, CheckCircle2, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Bell, CheckCircle2, ShieldAlert } from 'lucide-react';
 import { cn } from '@/lib/utils';
+
+const ALERT_CATEGORY_LABELS: Record<string, string> = {
+  critical_ai_medical: 'Critical AI Medical',
+  urgent_medical_concern: 'Urgent Medical Concern',
+  pending_appointment: 'Pending Appointment',
+  clinic_update: 'Clinic Update',
+  ai_moderation_review: 'AI Moderation Review',
+};
+
+const FLAG_CATEGORY_LABELS: Record<string, string> = {
+  critical: 'Critical Emergency',
+  urgent_medical_concern: 'Urgent Medical Concern',
+  medical_concern: 'Medical Concern',
+  inappropriate_content: 'Inappropriate Content',
+  spam: 'Spam / Promo',
+  privacy_risk: 'Privacy Risk',
+  misinformation_risk: 'Misinformation Risk',
+  needs_human_review: 'Needs Human Review',
+};
 
 export default function ClinicAlertsPage() {
   const queryClient = useQueryClient();
@@ -166,8 +186,8 @@ export default function ClinicAlertsPage() {
                       >
                         {alert.severity}
                       </span>
-                      <Badge variant="outline" className="text-[10px] capitalize">
-                        {alert.category.replace(/_/g, ' ')}
+                      <Badge variant="outline" className="text-[10px]">
+                        {ALERT_CATEGORY_LABELS[alert.category] ?? alert.category.replace(/_/g, ' ')}
                       </Badge>
                       <span className="text-xs font-bold text-slate-900">{alert.title}</span>
                     </div>
@@ -190,37 +210,47 @@ export default function ClinicAlertsPage() {
                         : `Alert #${alert.alert_id}`}
                     </span>
 
-                    {alert.review_status !== 'resolved' && (
-                      <div className="flex items-center gap-2">
-                        {alert.review_status === 'open' && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {alert.pet_id && (
+                        <Link
+                          href={`/records?petId=${alert.pet_id}&tab=weights`}
+                          className="text-xs font-semibold text-emerald-700 hover:underline inline-flex items-center gap-1"
+                        >
+                          View Pet Ledger <ArrowRight className="h-3 w-3" />
+                        </Link>
+                      )}
+                      {alert.review_status !== 'resolved' && (
+                        <>
+                          {alert.review_status === 'open' && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={alertActionMutation.isPending}
+                              onClick={() =>
+                                alertActionMutation.mutate({
+                                  alertId: alert.alert_id,
+                                  action: 'acknowledge',
+                                })
+                              }
+                            >
+                              Acknowledge
+                            </Button>
+                          )}
                           <Button
                             size="sm"
-                            variant="outline"
                             disabled={alertActionMutation.isPending}
                             onClick={() =>
                               alertActionMutation.mutate({
                                 alertId: alert.alert_id,
-                                action: 'acknowledge',
+                                action: 'resolve',
                               })
                             }
                           >
-                            Acknowledge
+                            Resolve Alert
                           </Button>
-                        )}
-                        <Button
-                          size="sm"
-                          disabled={alertActionMutation.isPending}
-                          onClick={() =>
-                            alertActionMutation.mutate({
-                              alertId: alert.alert_id,
-                              action: 'resolve',
-                            })
-                          }
-                        >
-                          Resolve Alert
-                        </Button>
-                      </div>
-                    )}
+                        </>
+                      )}
+                    </div>
                   </div>
                 </Card>
               );
@@ -243,14 +273,33 @@ export default function ClinicAlertsPage() {
         ) : (
           <div className="space-y-2.5">
             {medicalFlags.map((f) => (
-              <Card key={f.flag_id} className="p-4 flex flex-col sm:flex-row justify-between gap-3">
+              <Card
+                key={f.flag_id}
+                className={cn(
+                  'p-4 flex flex-col sm:flex-row justify-between gap-3 border-l-4 transition-shadow duration-200 hover:shadow-md',
+                  f.severity === 'critical'
+                    ? 'border-l-red-600'
+                    : f.severity === 'high'
+                    ? 'border-l-amber-500'
+                    : 'border-l-sky-500'
+                )}
+              >
                 <div className="space-y-1 text-xs">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <Badge variant="outline" className="uppercase text-[10px]">
+                    <span
+                      className={cn(
+                        'text-[10px] font-bold uppercase px-2 py-0.5 rounded',
+                        f.severity === 'critical'
+                          ? 'bg-red-600 text-white'
+                          : f.severity === 'high'
+                          ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                          : 'bg-slate-100 text-slate-700 border border-slate-200'
+                      )}
+                    >
                       {f.severity}
-                    </Badge>
+                    </span>
                     <span className="font-bold text-slate-900">
-                      {f.category.replace(/_/g, ' ')}
+                      {FLAG_CATEGORY_LABELS[f.category] ?? f.category.replace(/_/g, ' ')}
                     </span>
                     {f.pet_name && (
                       <span className="text-emerald-700 font-semibold">• {f.pet_name}</span>
@@ -260,6 +309,14 @@ export default function ClinicAlertsPage() {
                     </span>
                   </div>
                   <p className="text-slate-700">{f.explanation}</p>
+                  {f.pet_id && (
+                    <Link
+                      href={`/records?petId=${f.pet_id}&tab=weights`}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline pt-0.5"
+                    >
+                      Open {f.pet_name || 'Patient'} Ledger <ArrowRight className="h-3 w-3" />
+                    </Link>
+                  )}
                 </div>
 
                 {f.review_status === 'pending' && (

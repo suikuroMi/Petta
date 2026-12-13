@@ -1,6 +1,6 @@
 import { getDb, type DbExecutor } from '@/lib/db';
 import { recordAuditLog } from '@/lib/services/audit-log';
-import { getAssignedActiveClinicIds } from '@/lib/services/clinic-access';
+import { getAssignedActiveClinicIds, userCanAccessPet } from '@/lib/services/clinic-access';
 import type {
   AiFlagSeverity,
   AlertCategory,
@@ -136,8 +136,16 @@ export async function listAlerts(
     const clinicIds = await getAssignedActiveClinicIds(db, actor);
     if (clinicIds.length === 0) return [];
     const placeholders = clinicIds.map(() => '?').join(', ');
-    clauses.push(`(nr.clinic_id IN (${placeholders}) OR nr.assigned_user_id = ? OR (nr.category = 'clinic_update' AND nr.clinic_id IS NULL))`);
-    params.push(...clinicIds, actor.user_id);
+    clauses.push(
+      `(nr.clinic_id IN (${placeholders}) OR nr.assigned_user_id = ? OR (nr.category = 'clinic_update' AND nr.clinic_id IS NULL) OR nr.pet_id IN (
+        SELECT pet_id FROM appointments WHERE clinic_id IN (${placeholders})
+        UNION
+        SELECT pet_id FROM medical_records WHERE clinic_id IN (${placeholders})
+        UNION
+        SELECT pet_id FROM pet_weight_records WHERE clinic_id IN (${placeholders})
+      ))`
+    );
+    params.push(...clinicIds, actor.user_id, ...clinicIds, ...clinicIds, ...clinicIds);
   }
 
   if (filters.status && filters.status !== 'all') {
@@ -222,7 +230,11 @@ export async function updateAlertStatus(
 
   if (actor.role !== 'admin' && existing.clinic_id) {
     const clinicIds = await getAssignedActiveClinicIds(db, actor);
-    if (!clinicIds.includes(Number(existing.clinic_id))) {
+    const clinicMatch = clinicIds.includes(Number(existing.clinic_id));
+    const petMatch = existing.pet_id
+      ? await userCanAccessPet(db, actor, Number(existing.pet_id))
+      : false;
+    if (!clinicMatch && !petMatch) {
       throw new AlertServiceError('You do not have permission for alerts in this clinic', 403);
     }
   }

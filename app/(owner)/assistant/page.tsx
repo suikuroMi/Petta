@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api, getApiErrorMessage } from '@/lib/api';
-import { getSpeciesEmoji } from '@/lib/format';
 import type {
   Appointment,
   AssistantBookingDraft,
@@ -30,6 +29,7 @@ import {
   Check,
   Forward,
   History,
+  PawPrint,
   RotateCcw,
   Send,
   ShieldAlert,
@@ -501,8 +501,11 @@ export default function CareAssistantPage() {
                         : 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-medium bg-white text-slate-700 border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50 transition-colors cursor-pointer disabled:opacity-60'
                     }
                   >
-                    {isSelected && <Check className="h-3 w-3 shrink-0" />}
-                    <span>{getSpeciesEmoji(p.species)}</span>
+                    {isSelected ? (
+                      <Check className="h-3 w-3 shrink-0" />
+                    ) : (
+                      <PawPrint className="h-3 w-3 shrink-0" />
+                    )}
                     <span>{p.name}</span>
                   </button>
                 );
