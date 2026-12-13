@@ -93,8 +93,7 @@ export default function ClinicAlertsPage() {
             Urgent Alerts &amp; Clinical AI Triage Flags
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Critical and urgent patient alerts are pinned at the top; resolved alerts remain in
-            history.
+            Critical and urgent alerts stay pinned at the top. Resolved alerts stay in history.
           </p>
         </div>
 

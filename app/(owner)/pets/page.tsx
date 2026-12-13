@@ -36,6 +36,7 @@ import {
   Trash2,
   Scale,
   AlertTriangle,
+  PawPrint,
 } from 'lucide-react';
 
 interface PetFormState {
@@ -190,7 +191,9 @@ export default function MyPetsPage() {
       ) : pets.length === 0 ? (
         <Card className="text-center py-14">
           <CardContent className="space-y-3">
-            <div className="text-4xl">🐾</div>
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center">
+              <PawPrint className="h-7 w-7 text-emerald-600" aria-hidden="true" />
+            </div>
             <p className="text-base font-bold text-slate-900">No pets registered yet</p>
             <p className="text-xs text-slate-500 max-w-sm mx-auto">
               Register your dog or cat to store microchip IDs, allergy alerts, and digital

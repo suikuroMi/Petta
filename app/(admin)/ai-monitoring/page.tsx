@@ -223,18 +223,17 @@ export default function AdminAiMonitoringPage() {
           AI Chat Monitoring &amp; Moderation Queue
         </h1>
         <p className="text-xs text-slate-500 mt-0.5">
-          Automated AI safety flags separated from raw conversations. PII is masked in summaries;
-          inspecting message context writes an immutable audit log entry.
+          Automated AI safety flags stay separate from private chats. Summaries mask personal
+          details, and context inspection logs an audit entry.
         </p>
       </div>
 
       {/* Governance Safeguard Banner */}
-      <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start gap-2.5">
+      <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start gap-2.5 transition-colors duration-200">
         <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
         <span>
-          <strong>Human-in-the-Loop Safeguard:</strong> AI flags never automatically suspend user
-          accounts and never constitute confirmed veterinary diagnoses. Critical medical alerts are
-          prioritized for human review.
+          <strong>Human-in-the-Loop Safeguard:</strong> AI flags never suspend accounts on their
+          own and never replace veterinary judgment. Reviewers handle critical medical alerts first.
         </span>
       </div>
 

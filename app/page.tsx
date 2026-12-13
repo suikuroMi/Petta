@@ -15,6 +15,7 @@ import {
   ArrowRight,
   Building2,
   ClipboardList,
+  PawPrint,
 } from 'lucide-react';
 
 const PORTAL_ROLES = [
@@ -59,9 +60,10 @@ export default function LandingPage() {
           <button
             type="button"
             onClick={() => setShowRolePortals((prev) => !prev)}
-            className="text-xl font-bold text-emerald-600 tracking-tight flex items-center gap-1.5 cursor-pointer"
+            className="text-xl font-bold text-emerald-600 tracking-tight flex items-center gap-1.5 cursor-pointer hover:text-emerald-700 transition-colors duration-200"
           >
-            🐾 Petta
+            <PawPrint className="h-5 w-5 text-emerald-600 shrink-0" aria-hidden="true" />
+            <span>Petta</span>
           </button>
           <Badge variant="default" className="hidden sm:inline-flex">
             CS318 Working Prototype

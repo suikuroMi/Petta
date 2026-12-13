@@ -87,9 +87,9 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
         <div className="flex items-center gap-3 lg:gap-5 min-w-0">
           <Link
             href="/"
-            className="text-lg md:text-xl font-bold text-emerald-600 tracking-tight flex items-center gap-1.5 shrink-0"
+            className="text-lg md:text-xl font-bold text-emerald-600 tracking-tight flex items-center gap-1.5 shrink-0 transition-colors duration-200 hover:text-emerald-700"
           >
-            <span aria-hidden="true">🐾</span>
+            <PawPrint className="h-5 w-5 text-emerald-600 shrink-0" aria-hidden="true" />
             <span>Petta</span>
           </Link>
 

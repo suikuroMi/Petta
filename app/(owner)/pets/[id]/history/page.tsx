@@ -9,7 +9,7 @@ import type { HealthRecord, Pet, RecordType } from '@/types';
 import { PetWeightHistory } from '@/components/pet-weight-history';
 import { AuditHistoryPanel } from '@/components/audit-history-panel';
 import { Button } from '@/components/ui/button';
-import { ShieldCheck, AlertTriangle, Printer, Plus, ArrowLeft } from 'lucide-react';
+import { ShieldCheck, AlertTriangle, Printer, Plus, ArrowLeft, PawPrint } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 type FilterTab = 'all' | RecordType | 'weight' | 'audit';
@@ -78,7 +78,10 @@ export default function PetHealthPassportPage({
       {/* Print-Only Header */}
       <div className="hidden print:block border-b border-slate-300 pb-3 mb-4">
         <div className="flex justify-between items-center">
-          <div className="text-lg font-bold text-emerald-700">🐾 Petta Digital Vaccination Card</div>
+          <div className="text-lg font-bold text-emerald-700 flex items-center gap-2">
+            <PawPrint className="h-5 w-5 text-emerald-600 shrink-0" aria-hidden="true" />
+            <span>Petta Digital Vaccination Card</span>
+          </div>
           <div className="text-xs text-slate-500">Generated {new Date().toLocaleDateString()}</div>
         </div>
       </div>
@@ -137,9 +140,8 @@ export default function PetHealthPassportPage({
       <div className="flex items-center gap-2 text-xs text-slate-600 bg-white p-3 rounded-xl border border-slate-200">
         <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
         <span>
-          <strong>Verified Immutable Ledger:</strong> Clinical vitals, diagnoses, and vaccine
-          batch numbers are digitally signed by licensed attending veterinarians and cannot be
-          altered retroactively.
+          <strong>Verified Immutable Ledger:</strong> Attending veterinarians digitally sign each
+          entry. Clinical records cannot change after submission.
         </span>
       </div>
 

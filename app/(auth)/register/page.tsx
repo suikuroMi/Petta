@@ -19,7 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { AlertCircle, ArrowLeft } from 'lucide-react';
+import { AlertCircle, ArrowLeft, PawPrint } from 'lucide-react';
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -97,7 +97,10 @@ export default function RegisterPage() {
 
         <Card className="w-full">
           <CardHeader className="text-center space-y-1">
-            <div className="text-2xl font-bold text-emerald-600 mb-1">🐾 Petta</div>
+            <div className="text-2xl font-bold text-emerald-600 mb-1 flex items-center justify-center gap-2">
+              <PawPrint className="h-6 w-6 text-emerald-600 shrink-0" aria-hidden="true" />
+              <span>Petta</span>
+            </div>
             <CardTitle className="text-xl">Create Petta Account</CardTitle>
             <p className="text-xs text-slate-500">
               Register as a pet owner or partner clinic staff/veterinarian

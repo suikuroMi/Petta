@@ -11,7 +11,7 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { AlertCircle, ArrowLeft } from 'lucide-react';
+import { AlertCircle, ArrowLeft, PawPrint } from 'lucide-react';
 
 function LoginContent() {
   const router = useRouter();
@@ -59,7 +59,10 @@ function LoginContent() {
 
         <Card className="w-full">
           <CardHeader className="text-center space-y-1">
-            <div className="text-2xl font-bold text-emerald-600 mb-1">🐾 Petta</div>
+            <div className="text-2xl font-bold text-emerald-600 mb-1 flex items-center justify-center gap-2">
+              <PawPrint className="h-6 w-6 text-emerald-600 shrink-0" aria-hidden="true" />
+              <span>Petta</span>
+            </div>
             <CardTitle className="text-xl">Sign in to your account</CardTitle>
             <p className="text-xs text-slate-500">
               Sign in required to view pet health records and appointments
@@ -84,6 +87,7 @@ function LoginContent() {
                   placeholder="you@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  className="h-11"
                   required
                 />
               </div>
@@ -97,10 +101,11 @@ function LoginContent() {
                   placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  className="h-11"
                   required
                 />
               </div>
-              <Button type="submit" className="w-full" disabled={loginMutation.isPending}>
+              <Button type="submit" className="w-full h-11 transition-colors duration-200" disabled={loginMutation.isPending}>
                 {loginMutation.isPending ? 'Signing In...' : 'Sign In'}
               </Button>
             </form>

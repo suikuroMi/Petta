@@ -174,8 +174,8 @@ export default function MyAppointmentsPage() {
       <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start gap-2">
         <Info className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
         <span>
-          <strong>In-Person Settlement Policy:</strong> Consultation and treatment fees are settled
-          directly at the veterinary clinic desk upon visit completion.
+          <strong>In-Person Settlement Policy:</strong> You pay consultation and treatment fees at
+          the clinic desk after your visit.
         </span>
       </div>
 

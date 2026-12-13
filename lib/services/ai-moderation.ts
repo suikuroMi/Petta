@@ -560,9 +560,9 @@ export async function persistChatFlagsAndAlerts(
         severity: flag.severity,
         title:
           flag.category === 'critical'
-            ? `CRITICAL AI Medical Alert — ${petLabel}`
+            ? `CRITICAL AI Medical Alert: ${petLabel}`
             : flag.category === 'urgent_medical_concern'
-            ? `Urgent Medical Concern — ${petLabel}`
+            ? `Urgent Medical Concern: ${petLabel}`
             : `AI Moderation Review (${flag.category.replace(/_/g, ' ')})`,
         message: flag.explanation,
       });
