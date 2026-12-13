@@ -6,11 +6,12 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { formatAge, formatDateDisplay, getSpeciesEmoji } from '@/lib/format';
 import type { HealthRecord, Pet, RecordType } from '@/types';
+import { PetWeightHistory } from '@/components/pet-weight-history';
 import { Button } from '@/components/ui/button';
 import { ShieldCheck, AlertTriangle, Printer, Plus, ArrowLeft } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-type FilterTab = 'all' | RecordType;
+type FilterTab = 'all' | RecordType | 'weight';
 
 export default function PetHealthPassportPage({
   params,
@@ -49,12 +50,18 @@ export default function PetHealthPassportPage({
   const vaccinesCount = records.filter((r) => r.record_type === 'vaccine').length;
   const dewormingsCount = records.filter((r) => r.record_type === 'deworming').length;
   const notesCount = records.filter((r) => r.record_type === 'note').length;
+  const weightCount = records.filter(
+    (r) => typeof r.weight_kg === 'number' && r.weight_kg > 0
+  ).length;
 
   const visibleRecords =
-    activeTab === 'all' ? records : records.filter((r) => r.record_type === activeTab);
+    activeTab === 'all' || activeTab === 'weight'
+      ? records
+      : records.filter((r) => r.record_type === activeTab);
 
   const tabs: { id: FilterTab; label: string; count: number }[] = [
     { id: 'all', label: 'All Entries', count: records.length },
+    { id: 'weight', label: 'Weight Records', count: weightCount },
     { id: 'vaccine', label: 'Vaccinations', count: vaccinesCount },
     { id: 'deworming', label: 'Deworming', count: dewormingsCount },
     { id: 'note', label: 'Clinical Notes', count: notesCount },
@@ -159,8 +166,10 @@ export default function PetHealthPassportPage({
         })}
       </div>
 
-      {/* Ledger Timeline */}
-      {visibleRecords.length === 0 ? (
+      {/* Ledger Timeline or Weight History */}
+      {activeTab === 'weight' ? (
+        <PetWeightHistory pet={pet} records={records} />
+      ) : visibleRecords.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs text-slate-500">
           No medical records recorded under this category yet.
         </div>

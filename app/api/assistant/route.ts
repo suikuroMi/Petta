@@ -91,7 +91,16 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const message = String(body.message || '').trim();
-    const explicitPetId = body.pet_id ? Number(body.pet_id) : null;
+    const rawPetIds: number[] = Array.isArray(body.pet_ids)
+      ? body.pet_ids
+          .map((n: unknown) => Number(n))
+          .filter((n: number) => Number.isInteger(n) && n > 0)
+      : [];
+    const explicitPetId = body.pet_id
+      ? Number(body.pet_id)
+      : rawPetIds.length > 0
+      ? rawPetIds[0]
+      : null;
     const requestedSessionId =
       typeof body.session_id === 'string' && body.session_id.trim()
         ? body.session_id.trim()
@@ -186,23 +195,35 @@ export async function POST(request: Request) {
     }
 
     // 3. Load Tier 2 Temporal Clinical Snapshot only if active care relationship holds (zero cross-owner leak)
-    let petContext = '';
-    let clinicalSnapshot: PatientClinicalSnapshot | null = null;
-    let authorizedPetId: number | null = null;
+    const requestedPetIds =
+      rawPetIds.length > 0
+        ? [...new Set(rawPetIds)]
+        : candidatePetId && Number.isInteger(candidatePetId) && candidatePetId > 0
+        ? [candidatePetId]
+        : [];
 
-    if (candidatePetId && Number.isInteger(candidatePetId) && candidatePetId > 0) {
+    const authorizedPetIds: number[] = [];
+    const clinicalSnapshots: PatientClinicalSnapshot[] = [];
+
+    for (const pid of requestedPetIds) {
       const canReadPet = await hasActiveCareRelationship(db, {
-        petId: candidatePetId,
+        petId: pid,
         actor: user,
       });
       if (canReadPet) {
-        authorizedPetId = candidatePetId;
-        clinicalSnapshot = await buildPatientClinicalSnapshot(candidatePetId, undefined, db);
-        if (clinicalSnapshot) {
-          petContext = serializeSnapshotForUntrustedPrompt(clinicalSnapshot);
+        authorizedPetIds.push(pid);
+        const snap = await buildPatientClinicalSnapshot(pid, undefined, db);
+        if (snap) {
+          clinicalSnapshots.push(snap);
         }
       }
     }
+
+    const authorizedPetId: number | null = authorizedPetIds[0] ?? null;
+    const clinicalSnapshot: PatientClinicalSnapshot | null = clinicalSnapshots[0] ?? null;
+    const petContext = clinicalSnapshots
+      .map((snap) => serializeSnapshotForUntrustedPrompt(snap))
+      .join('\n\n');
 
     // 4. Stateless Asymmetric Extraction & Clinical Safety Governor (runs before any SLM / FSM routing)
     const extraction = extractClinicalSignals(message, {
@@ -245,6 +266,10 @@ export async function POST(request: Request) {
           petId: authorizedPetId,
           collectedEntities: {
             ...session.collectedEntities,
+            selectedPetIds:
+              authorizedPetIds.length > 0
+                ? authorizedPetIds
+                : session.collectedEntities.selectedPetIds,
             reportedSymptoms: extraction.symptoms,
             clinicId: urgentDraft?.clinic_id ?? session.collectedEntities.clinicId,
             serviceType: urgentDraft?.service_type ?? session.collectedEntities.serviceType,
@@ -376,6 +401,10 @@ export async function POST(request: Request) {
 
     const nextEntities = {
       ...session.collectedEntities,
+      selectedPetIds:
+        authorizedPetIds.length > 0
+          ? authorizedPetIds
+          : session.collectedEntities.selectedPetIds,
       reportedSymptoms: extraction.symptoms,
       candidatePetIds: bookingDraft ? undefined : session.collectedEntities.candidatePetIds,
       pendingBookingMessage: bookingDraft

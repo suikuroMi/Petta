@@ -266,6 +266,39 @@ export async function listUserAssistantSessions(
   return rows.map(mapSessionRow);
 }
 
+export async function findLatestSessionForPets(
+  actor: User,
+  petIds: number[],
+  dbOverride?: DbClient
+): Promise<AssistantSessionRecord | null> {
+  const normalizedTarget = [...new Set(petIds.filter((id) => Number.isInteger(id) && id > 0))].sort(
+    (a, b) => a - b
+  );
+  if (normalizedTarget.length === 0) return null;
+
+  const sessions = await listUserAssistantSessions(actor, dbOverride);
+  const terminalStages: ConversationStage[] = ['CANCELLED', 'EXPIRED'];
+
+  for (const s of sessions) {
+    if (terminalStages.includes(s.stage)) continue;
+    const sessionPets =
+      s.collectedEntities.selectedPetIds && s.collectedEntities.selectedPetIds.length > 0
+        ? [...new Set(s.collectedEntities.selectedPetIds)].sort((a, b) => a - b)
+        : s.petId
+        ? [s.petId]
+        : [];
+
+    if (
+      sessionPets.length === normalizedTarget.length &&
+      sessionPets.every((id, idx) => id === normalizedTarget[idx])
+    ) {
+      return s;
+    }
+  }
+
+  return null;
+}
+
 export async function getAssistantSessionLogs(
   sessionId: string,
   actor: User,
