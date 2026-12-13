@@ -32,12 +32,15 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { cn } from '@/lib/utils';
 import {
   AlertCircle,
+  Building2,
   Check,
   CheckCircle2,
   ChevronDown,
   Plus,
+  Search,
   Stethoscope,
   UserMinus,
   UserPlus,
@@ -61,8 +64,13 @@ interface AdminClinicRow extends Clinic {
   staff_count?: number;
 }
 
+type DirectoryTab = 'clinics' | 'vets' | 'staff';
+
 export default function AdminClinicsVerificationPage() {
   const queryClient = useQueryClient();
+  const [activeTab, setActiveTab] = useState<DirectoryTab>('clinics');
+  const [searchQuery, setSearchQuery] = useState('');
+
   const [addOpen, setAddOpen] = useState(false);
   const [clinicName, setClinicName] = useState('');
   const [location, setLocation] = useState('');
@@ -84,7 +92,7 @@ export default function AdminClinicsVerificationPage() {
 
   // Clinic Personnel Modal state
   const [staffClinic, setStaffClinic] = useState<AdminClinicRow | null>(null);
-  const [assignUserId, setAssignUserId] = useState('');
+  const [assignIdInput, setAssignIdInput] = useState('');
   const [staffError, setStaffError] = useState<string | null>(null);
   const [newFullName, setNewFullName] = useState('');
   const [newEmail, setNewEmail] = useState('');
@@ -165,7 +173,7 @@ export default function AdminClinicsVerificationPage() {
     },
     onSuccess: () => {
       setStaffError(null);
-      setAssignUserId('');
+      setAssignIdInput('');
       queryClient.invalidateQueries({ queryKey: ['admin-personnel'] });
       queryClient.invalidateQueries({ queryKey: ['admin-clinics'] });
     },
@@ -206,22 +214,71 @@ export default function AdminClinicsVerificationPage() {
     },
   });
 
+  const allVets = allPersonnel.filter((u) => u.role === 'vet');
+  const allStaff = allPersonnel.filter((u) => u.role === 'staff');
+
+  const q = searchQuery.trim().toLowerCase();
+  const filteredClinics = q
+    ? clinics.filter(
+        (c) =>
+          String(c.clinic_id).includes(q) ||
+          c.clinic_name.toLowerCase().includes(q) ||
+          c.location.toLowerCase().includes(q) ||
+          (c.address_detail || '').toLowerCase().includes(q) ||
+          c.services_offered.toLowerCase().includes(q)
+      )
+    : clinics;
+
+  const filteredVets = q
+    ? allVets.filter(
+        (v) =>
+          String(v.user_id).includes(q) ||
+          v.full_name.toLowerCase().includes(q) ||
+          v.email.toLowerCase().includes(q) ||
+          (v.clinic_name || 'unassigned').toLowerCase().includes(q) ||
+          (v.license_number || '').toLowerCase().includes(q) ||
+          (v.specialization || '').toLowerCase().includes(q)
+      )
+    : allVets;
+
+  const filteredStaff = q
+    ? allStaff.filter(
+        (s) =>
+          String(s.user_id).includes(q) ||
+          s.full_name.toLowerCase().includes(q) ||
+          s.email.toLowerCase().includes(q) ||
+          (s.clinic_name || 'unassigned').toLowerCase().includes(q)
+      )
+    : allStaff;
+
   const assignedToClinic = staffClinic
     ? allPersonnel.filter((u) => u.clinic_id === staffClinic.clinic_id)
     : [];
-  const assignablePersonnel = staffClinic
-    ? allPersonnel.filter((u) => u.clinic_id !== staffClinic.clinic_id)
-    : [];
+
+  // Parse ID input (supports "4" or "#4")
+  const normalizedIdStr = assignIdInput.trim().replace(/^#/, '');
+  const parsedAssignId = /^\d+$/.test(normalizedIdStr) ? Number(normalizedIdStr) : null;
+  const matchedAssignUser =
+    parsedAssignId !== null
+      ? allPersonnel.find((u) => u.user_id === parsedAssignId) ?? null
+      : null;
+  const isAlreadyInClinic =
+    Boolean(matchedAssignUser && staffClinic && matchedAssignUser.clinic_id === staffClinic.clinic_id);
+
+  const verifiedCount = clinics.filter((c) => c.verified).length;
+  const unassignedVetsCount = allVets.filter((v) => !v.clinic_id).length;
+  const unassignedStaffCount = allStaff.filter((s) => !s.clinic_id).length;
 
   return (
     <div className="w-full max-w-6xl mx-auto px-[clamp(0.75rem,3vw,1.5rem)] py-[clamp(1rem,2.5vh,1.75rem)] space-y-[clamp(1rem,2.5vh,1.5rem)] overflow-x-hidden">
       <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3">
         <div>
           <h1 className="text-[clamp(1.25rem,4vw,1.75rem)] font-bold text-slate-900 leading-tight">
-            Clinic Governance &amp; Verification
+            Admin Directory &amp; Clinic Governance
           </h1>
           <p className="text-xs text-slate-500">
-            Verify licensed veterinary facilities and assign attending veterinarians and clinic staff.
+            Oversee verified facilities, attending veterinarians, and clinic staff with unique
+            account IDs.
           </p>
         </div>
 
@@ -230,118 +287,348 @@ export default function AdminClinicsVerificationPage() {
         </Button>
       </div>
 
+      {/* Summary Metric Cards */}
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 md:gap-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold uppercase text-slate-400">Partner Clinics</p>
+            <Building2 className="h-4 w-4 text-emerald-600" />
+          </div>
+          <p className="text-2xl font-bold text-slate-900 mt-1">{clinics.length} Clinics</p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            {verifiedCount} Verified • {clinics.length - verifiedCount} Pending
+          </p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold uppercase text-slate-400">Veterinarians</p>
+            <Stethoscope className="h-4 w-4 text-emerald-600" />
+          </div>
+          <p className="text-2xl font-bold text-slate-900 mt-1">{allVets.length} Vets</p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            {allVets.length - unassignedVetsCount} Assigned • {unassignedVetsCount} Unassigned
+          </p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold uppercase text-slate-400">Clinic Staff</p>
+            <Users className="h-4 w-4 text-emerald-600" />
+          </div>
+          <p className="text-2xl font-bold text-slate-900 mt-1">{allStaff.length} Staff</p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            {allStaff.length - unassignedStaffCount} Assigned • {unassignedStaffCount} Unassigned
+          </p>
+        </div>
+      </section>
+
+      {/* Directory Tabs & Search */}
       <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Registered Veterinary Facilities</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {isLoading ? (
-            <div className="py-6 text-center text-xs text-slate-500">
-              Loading clinic registry...
+        <CardHeader className="pb-3 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex gap-1.5 border-b border-slate-200 sm:border-none overflow-x-auto text-xs">
+              {(
+                [
+                  { id: 'clinics', label: 'Clinics', count: clinics.length },
+                  { id: 'vets', label: 'Veterinarians', count: allVets.length },
+                  { id: 'staff', label: 'Clinic Staff', count: allStaff.length },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    'px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap transition-colors cursor-pointer',
+                    activeTab === tab.id
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  )}
+                >
+                  {tab.label} ({tab.count})
+                </button>
+              ))}
             </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-[70px]">ID</TableHead>
-                  <TableHead>Facility Name</TableHead>
-                  <TableHead>Location</TableHead>
-                  <TableHead>Contact</TableHead>
-                  <TableHead>Services</TableHead>
-                  <TableHead>Personnel</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Action</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {clinics.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={8} className="text-center py-6 text-xs text-slate-500">
-                      No clinics registered.
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  clinics.map((clinic) => (
-                    <TableRow key={clinic.clinic_id}>
-                      <TableCell className="font-mono text-xs">#{clinic.clinic_id}</TableCell>
-                      <TableCell className="font-semibold text-xs">
-                        {clinic.clinic_name}
-                      </TableCell>
-                      <TableCell className="text-xs">{clinic.location}</TableCell>
-                      <TableCell className="text-xs">{clinic.contact_info}</TableCell>
-                      <TableCell className="text-xs max-w-xs truncate">
-                        {clinic.services_offered}
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700">
-                          <Stethoscope className="h-3.5 w-3.5 text-emerald-600" />
-                          {clinic.vet_count ?? 0} Vet{(clinic.vet_count ?? 0) === 1 ? '' : 's'}
-                          <span className="text-slate-300">•</span>
-                          {clinic.staff_count ?? 0} Staff
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        {clinic.verified ? (
-                          <Badge variant="default">Verified</Badge>
-                        ) : (
-                          <Badge
-                            variant="outline"
-                            className="bg-amber-50 text-amber-700 border-amber-200"
-                          >
-                            Pending
-                          </Badge>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="inline-flex items-center justify-end gap-2">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-8 text-xs"
-                            onClick={() => {
-                              setStaffError(null);
-                              setAssignUserId('');
-                              setStaffClinic(clinic);
-                            }}
-                          >
-                            <Users className="h-3.5 w-3.5" /> Manage Staff
-                          </Button>
-                          {clinic.verified ? (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-8 text-xs text-red-600 border-red-200 hover:bg-red-50"
-                              onClick={() =>
-                                toggleVerificationMutation.mutate({
-                                  clinic_id: clinic.clinic_id,
-                                  verified: false,
-                                })
-                              }
-                            >
-                              <XCircle className="h-3.5 w-3.5" /> Deactivate
-                            </Button>
-                          ) : (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-8 text-xs text-emerald-700 border-emerald-200 hover:bg-emerald-50"
-                              onClick={() =>
-                                toggleVerificationMutation.mutate({
-                                  clinic_id: clinic.clinic_id,
-                                  verified: true,
-                                })
-                              }
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" /> Verify Clinic
-                            </Button>
-                          )}
-                        </div>
-                      </TableCell>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search ID, name, email, clinic..."
+                className="pl-8 h-9 text-xs bg-white"
+              />
+            </div>
+          </div>
+
+          <CardTitle className="text-sm text-slate-700">
+            {activeTab === 'clinics'
+              ? 'Registered Veterinary Facilities'
+              : activeTab === 'vets'
+              ? 'Attending Veterinarians Directory'
+              : 'Clinic Staff Directory'}
+          </CardTitle>
+        </CardHeader>
+
+        <CardContent>
+          {activeTab === 'clinics' && (
+            <>
+              {isLoading ? (
+                <div className="py-6 text-center text-xs text-slate-500">
+                  Loading clinic registry...
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-[70px]">ID</TableHead>
+                      <TableHead>Facility Name</TableHead>
+                      <TableHead>Address</TableHead>
+                      <TableHead>Contact</TableHead>
+                      <TableHead>Services</TableHead>
+                      <TableHead>Personnel</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="text-right">Action</TableHead>
                     </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredClinics.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={8} className="text-center py-6 text-xs text-slate-500">
+                          No clinics match this filter.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      filteredClinics.map((clinic) => (
+                        <TableRow key={clinic.clinic_id}>
+                          <TableCell className="font-mono text-xs">#{clinic.clinic_id}</TableCell>
+                          <TableCell className="font-semibold text-xs">
+                            {clinic.clinic_name}
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            <span className="block text-slate-800">{clinic.location}</span>
+                            {clinic.address_detail && (
+                              <span className="text-[11px] text-slate-400 block max-w-[12rem] truncate">
+                                {clinic.address_detail}
+                              </span>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-xs">{clinic.contact_info}</TableCell>
+                          <TableCell className="text-xs max-w-xs truncate">
+                            {clinic.services_offered}
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 whitespace-nowrap">
+                              <Stethoscope className="h-3.5 w-3.5 text-emerald-600" />
+                              {clinic.vet_count ?? 0} Vet{(clinic.vet_count ?? 0) === 1 ? '' : 's'}
+                              <span className="text-slate-300">•</span>
+                              {clinic.staff_count ?? 0} Staff
+                            </span>
+                          </TableCell>
+                          <TableCell>
+                            {clinic.verified ? (
+                              <Badge variant="default">Verified</Badge>
+                            ) : (
+                              <Badge
+                                variant="outline"
+                                className="bg-amber-50 text-amber-700 border-amber-200"
+                              >
+                                Pending
+                              </Badge>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="inline-flex items-center justify-end gap-2">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-8 text-xs"
+                                onClick={() => {
+                                  setStaffError(null);
+                                  setAssignIdInput('');
+                                  setStaffClinic(clinic);
+                                }}
+                              >
+                                <Users className="h-3.5 w-3.5" /> Manage Staff
+                              </Button>
+                              {clinic.verified ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-8 text-xs text-red-600 border-red-200 hover:bg-red-50"
+                                  onClick={() =>
+                                    toggleVerificationMutation.mutate({
+                                      clinic_id: clinic.clinic_id,
+                                      verified: false,
+                                    })
+                                  }
+                                >
+                                  <XCircle className="h-3.5 w-3.5" /> Deactivate
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-8 text-xs text-emerald-700 border-emerald-200 hover:bg-emerald-50"
+                                  onClick={() =>
+                                    toggleVerificationMutation.mutate({
+                                      clinic_id: clinic.clinic_id,
+                                      verified: true,
+                                    })
+                                  }
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" /> Verify Clinic
+                                </Button>
+                              )}
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              )}
+            </>
+          )}
+
+          {activeTab === 'vets' && (
+            <>
+              {personnelLoading ? (
+                <div className="py-6 text-center text-xs text-slate-500">
+                  Loading veterinarians directory...
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-[80px]">Account ID</TableHead>
+                      <TableHead>Name</TableHead>
+                      <TableHead>Role</TableHead>
+                      <TableHead>Assigned Clinic</TableHead>
+                      <TableHead>License / Specialization</TableHead>
+                      <TableHead>Contact</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredVets.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={6} className="text-center py-6 text-xs text-slate-500">
+                          No veterinarians match this filter.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      filteredVets.map((vet) => (
+                        <TableRow key={vet.user_id}>
+                          <TableCell className="font-mono text-xs font-bold text-slate-700">
+                            #{vet.user_id}
+                          </TableCell>
+                          <TableCell className="font-semibold text-xs">{vet.full_name}</TableCell>
+                          <TableCell>
+                            <Badge variant="default" className="text-[10px]">
+                              Veterinarian
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            {vet.clinic_name ? (
+                              <span className="font-medium text-emerald-700">
+                                {vet.clinic_name}
+                              </span>
+                            ) : (
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] bg-amber-50 text-amber-700 border-amber-200"
+                              >
+                                Unassigned
+                              </Badge>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-xs text-slate-600">
+                            {vet.license_number ? `PRC #${vet.license_number}` : '—'}
+                            {vet.specialization ? ` • ${vet.specialization}` : ''}
+                          </TableCell>
+                          <TableCell className="text-xs text-slate-600">
+                            <span className="block">{vet.email}</span>
+                            {vet.phone_number && (
+                              <span className="text-[11px] text-slate-400">{vet.phone_number}</span>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              )}
+            </>
+          )}
+
+          {activeTab === 'staff' && (
+            <>
+              {personnelLoading ? (
+                <div className="py-6 text-center text-xs text-slate-500">
+                  Loading clinic staff directory...
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-[80px]">Account ID</TableHead>
+                      <TableHead>Name</TableHead>
+                      <TableHead>Role</TableHead>
+                      <TableHead>Assigned Clinic</TableHead>
+                      <TableHead>Contact</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredStaff.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={5} className="text-center py-6 text-xs text-slate-500">
+                          No clinic staff match this filter.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      filteredStaff.map((member) => (
+                        <TableRow key={member.user_id}>
+                          <TableCell className="font-mono text-xs font-bold text-slate-700">
+                            #{member.user_id}
+                          </TableCell>
+                          <TableCell className="font-semibold text-xs">
+                            {member.full_name}
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant="outline" className="text-[10px]">
+                              Clinic Staff
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            {member.clinic_name ? (
+                              <span className="font-medium text-emerald-700">
+                                {member.clinic_name}
+                              </span>
+                            ) : (
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] bg-amber-50 text-amber-700 border-amber-200"
+                              >
+                                Unassigned
+                              </Badge>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-xs text-slate-600">
+                            <span className="block">{member.email}</span>
+                            {member.phone_number && (
+                              <span className="text-[11px] text-slate-400">
+                                {member.phone_number}
+                              </span>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              )}
+            </>
           )}
         </CardContent>
       </Card>
@@ -426,7 +713,10 @@ export default function AdminClinicsVerificationPage() {
                     <ChevronDown className="h-3.5 w-3.5 text-slate-400 shrink-0 ml-2" />
                   </Button>
                 </PopoverTrigger>
-                <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] p-1.5">
+                <PopoverContent
+                  align="start"
+                  className="w-[var(--radix-popover-trigger-width)] p-1.5"
+                >
                   <div className="space-y-0.5 max-h-56 overflow-y-auto">
                     {STANDARD_CLINIC_SERVICES.map((service) => {
                       const checked = selectedServices.includes(service);
@@ -472,15 +762,15 @@ export default function AdminClinicsVerificationPage() {
 
       {/* Manage Clinic Personnel Dialog */}
       <Dialog open={!!staffClinic} onOpenChange={(open) => !open && setStaffClinic(null)}>
-        <DialogContent className="w-[min(calc(100vw-2rem),42rem)] max-h-[88dvh] overflow-y-auto">
+        <DialogContent className="w-[min(92vw,42rem)] max-h-[88dvh] overflow-y-auto overflow-x-hidden">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Users className="h-4 w-4 text-emerald-600" />
               Manage Personnel — {staffClinic?.clinic_name}
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Assign existing veterinarians and staff or create new clinic accounts scoped to{' '}
-              {staffClinic?.clinic_name}.
+              Assign existing veterinarians and staff by their Unique Account ID or create new
+              clinic accounts scoped to {staffClinic?.clinic_name}.
             </DialogDescription>
           </DialogHeader>
 
@@ -491,7 +781,7 @@ export default function AdminClinicsVerificationPage() {
             </div>
           )}
 
-          <div className="space-y-5 text-xs">
+          <div className="space-y-5 text-xs min-w-0">
             {/* 1. Currently Assigned Doctors & Staff */}
             <div className="space-y-2">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
@@ -512,6 +802,9 @@ export default function AdminClinicsVerificationPage() {
                     >
                       <div className="space-y-0.5">
                         <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono text-[11px] font-bold text-slate-500">
+                            #{member.user_id}
+                          </span>
                           <span className="font-semibold text-slate-900">{member.full_name}</span>
                           <Badge
                             variant={member.role === 'vet' ? 'default' : 'outline'}
@@ -550,41 +843,34 @@ export default function AdminClinicsVerificationPage() {
               )}
             </div>
 
-            {/* 2. Assign Existing Vet / Staff */}
+            {/* 2. Assign Existing Vet / Staff by Unique Account ID */}
             <div className="space-y-2 pt-3 border-t border-slate-100">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                Assign Existing Vet or Staff
+                Assign Existing Vet or Staff by Account ID
               </h3>
               <div className="flex flex-col sm:flex-row gap-2">
-                <div className="flex-1">
-                  <Select value={assignUserId} onValueChange={setAssignUserId}>
-                    <SelectTrigger className="h-9 text-xs bg-white">
-                      <SelectValue
-                        placeholder={
-                          assignablePersonnel.length === 0
-                            ? 'No other vets/staff available to assign'
-                            : 'Select a veterinarian or staff member...'
-                        }
-                      />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {assignablePersonnel.map((u) => (
-                        <SelectItem key={u.user_id} value={String(u.user_id)}>
-                          {u.full_name} ({u.role === 'vet' ? 'Vet' : 'Staff'}) —{' '}
-                          {u.clinic_name ? `Currently: ${u.clinic_name}` : 'Unassigned'}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+                <Input
+                  value={assignIdInput}
+                  onChange={(e) => {
+                    setAssignIdInput(e.target.value);
+                    setStaffError(null);
+                  }}
+                  placeholder="Enter Unique Account ID (e.g. 4 or #4)"
+                  className="h-9 text-xs bg-white font-mono flex-1"
+                />
                 <Button
                   type="button"
                   size="sm"
-                  disabled={!assignUserId || !staffClinic || assignMutation.isPending}
+                  disabled={
+                    !matchedAssignUser ||
+                    !staffClinic ||
+                    isAlreadyInClinic ||
+                    assignMutation.isPending
+                  }
                   onClick={() => {
-                    if (!staffClinic || !assignUserId) return;
+                    if (!staffClinic || !matchedAssignUser) return;
                     assignMutation.mutate({
-                      user_id: Number(assignUserId),
+                      user_id: matchedAssignUser.user_id,
                       clinic_id: staffClinic.clinic_id,
                     });
                   }}
@@ -592,6 +878,39 @@ export default function AdminClinicsVerificationPage() {
                   <UserPlus className="h-3.5 w-3.5" /> Assign to Clinic
                 </Button>
               </div>
+
+              {assignIdInput.trim() !== '' && (
+                <div className="rounded-lg border p-2.5 text-[11px]">
+                  {parsedAssignId === null ? (
+                    <span className="text-amber-700">
+                      Enter a numeric Account ID (find IDs in the Veterinarians or Clinic Staff
+                      tabs).
+                    </span>
+                  ) : !matchedAssignUser ? (
+                    <span className="text-red-600">
+                      No Veterinarian or Clinic Staff account found with ID #{parsedAssignId}.
+                    </span>
+                  ) : isAlreadyInClinic ? (
+                    <span className="text-amber-700">
+                      <strong>{matchedAssignUser.full_name}</strong> (#{matchedAssignUser.user_id})
+                      is already assigned to {staffClinic?.clinic_name}.
+                    </span>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2 flex-wrap text-slate-700">
+                      <span>
+                        Matched: <strong>#{matchedAssignUser.user_id} {matchedAssignUser.full_name}</strong>{' '}
+                        ({matchedAssignUser.role === 'vet' ? 'Veterinarian' : 'Clinic Staff'}) •{' '}
+                        {matchedAssignUser.email}
+                      </span>
+                      <Badge variant="outline" className="text-[10px]">
+                        {matchedAssignUser.clinic_name
+                          ? `Currently: ${matchedAssignUser.clinic_name}`
+                          : 'Unassigned'}
+                      </Badge>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* 3. Create & Assign New Vet / Staff */}
