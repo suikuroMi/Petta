@@ -98,7 +98,7 @@ export function extractInsertId(
   return 0;
 }
 
-async function seedIfEmpty(db: DbExecutor) {
+export async function seedIfEmpty(db: DbExecutor) {
   const countRow = await db.get<{ count: number | string }>(
     'SELECT COUNT(*) AS count FROM users'
   );

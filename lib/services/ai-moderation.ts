@@ -431,34 +431,44 @@ export async function analyzeChatTurnWithOptionalLlm(params: {
 /**
  * Resolves the pet's most relevant active/recent clinic_id so clinic-scoped vets and staff
  * can monitor medical flags without breaking cross-clinic isolation.
+ * Prioritizes the pet's established care clinic (appointments -> medical_records -> weights)
+ * before falling back to an emergency routing draft clinic.
  */
 async function resolveClinicForFlag(
   db: DbExecutor,
   petId: number | null,
-  explicitClinicId?: number | null
+  fallbackClinicId?: number | null
 ): Promise<number | null> {
-  if (explicitClinicId) return explicitClinicId;
-  if (!petId) return null;
+  if (petId) {
+    const appt = await db.get<{ clinic_id: number | string }>(
+      `SELECT clinic_id FROM appointments
+       WHERE pet_id = ? AND status != 'Cancelled'
+       ORDER BY schedule_date DESC, appt_id DESC
+       LIMIT 1`,
+      [petId]
+    );
+    if (appt) return Number(appt.clinic_id);
 
-  const appt = await db.get<{ clinic_id: number | string }>(
-    `SELECT clinic_id FROM appointments
-     WHERE pet_id = ? AND status != 'Cancelled'
-     ORDER BY schedule_date DESC, appt_id DESC
-     LIMIT 1`,
-    [petId]
-  );
-  if (appt) return Number(appt.clinic_id);
+    const mr = await db.get<{ clinic_id: number | string }>(
+      `SELECT clinic_id FROM medical_records
+       WHERE pet_id = ?
+       ORDER BY date_administered DESC, record_id DESC
+       LIMIT 1`,
+      [petId]
+    );
+    if (mr) return Number(mr.clinic_id);
 
-  const mr = await db.get<{ clinic_id: number | string }>(
-    `SELECT clinic_id FROM medical_records
-     WHERE pet_id = ?
-     ORDER BY date_administered DESC, record_id DESC
-     LIMIT 1`,
-    [petId]
-  );
-  if (mr) return Number(mr.clinic_id);
+    const wr = await db.get<{ clinic_id: number | string }>(
+      `SELECT clinic_id FROM pet_weight_records
+       WHERE pet_id = ? AND clinic_id IS NOT NULL
+       ORDER BY measured_at DESC, weight_record_id DESC
+       LIMIT 1`,
+      [petId]
+    );
+    if (wr) return Number(wr.clinic_id);
+  }
 
-  return null;
+  return fallbackClinicId ?? null;
 }
 
 export async function persistChatFlagsAndAlerts(
@@ -631,8 +641,16 @@ export async function listAiFlagsWithMetrics(
       };
     }
     const placeholders = clinicIds.map(() => '?').join(', ');
-    scopeClauses.push(`f.clinic_id IN (${placeholders})`);
-    scopeParams.push(...clinicIds);
+    scopeClauses.push(
+      `(f.clinic_id IN (${placeholders}) OR f.pet_id IN (
+        SELECT pet_id FROM appointments WHERE clinic_id IN (${placeholders})
+        UNION
+        SELECT pet_id FROM medical_records WHERE clinic_id IN (${placeholders})
+        UNION
+        SELECT pet_id FROM pet_weight_records WHERE clinic_id IN (${placeholders})
+      ))`
+    );
+    scopeParams.push(...clinicIds, ...clinicIds, ...clinicIds, ...clinicIds);
     scopeClauses.push(
       `f.category IN ('critical', 'urgent_medical_concern', 'medical_concern', 'misinformation_risk', 'needs_human_review')`
     );
@@ -902,7 +920,11 @@ export async function reviewAiFlagDecision(
       );
     }
     const clinicIds = await getAssignedActiveClinicIds(db, actor);
-    if (!existing.clinic_id || !clinicIds.includes(Number(existing.clinic_id))) {
+    const clinicMatch = existing.clinic_id && clinicIds.includes(Number(existing.clinic_id));
+    const petMatch = existing.pet_id
+      ? await userCanAccessPet(db, actor, Number(existing.pet_id))
+      : false;
+    if (!clinicMatch && !petMatch) {
       throw new AiModerationError('You can only review flags for your assigned clinic(s)', 403);
     }
   }
