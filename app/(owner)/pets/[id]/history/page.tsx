@@ -145,7 +145,7 @@ export default function PetHealthPassportPage({
       </div>
 
       {/* Category Filter Tabs */}
-      <div className="no-print flex flex-wrap gap-1.5 pb-1 text-xs border-b border-slate-200">
+      <div className="no-print flex flex-wrap gap-1.5 pb-2 text-xs">
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
           return (
@@ -154,10 +154,10 @@ export default function PetHealthPassportPage({
               type="button"
               onClick={() => setActiveTab(tab.id)}
               className={cn(
-                'px-3.5 py-2 whitespace-nowrap transition-colors cursor-pointer',
+                'min-h-[44px] lg:min-h-[36px] px-3 py-1.5 rounded-lg border whitespace-nowrap transition-colors cursor-pointer',
                 isActive
-                  ? 'font-semibold text-emerald-700 border-b-2 border-emerald-600'
-                  : 'text-slate-500 hover:text-slate-800'
+                  ? 'bg-emerald-600 text-white border-emerald-600 font-semibold shadow-xs'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-900'
               )}
             >
               {tab.label}

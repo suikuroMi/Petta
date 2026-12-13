@@ -67,3 +67,10 @@ ts	id	event	commit	hash	note	result
 2026-12-13T14:17:07Z	petta-alerts-and-audit	sync	231f06c	8d642d486037467b	Synced after Round 2 alert scoping, shared summaries, & SQL audit search fixes	holds
 2026-12-13T14:17:07Z	petta-weights-and-validations	sync	231f06c	12e0ae7f5a8234f2	Synced after Round 2 EMR scoping, schedule window refine, & register schema fixes	holds
 2026-12-13T14:17:08Z	petta-clinic-governance-and-parity	sync	231f06c	85c3d1a5fd5a772d	Synced after Round 2 register RBAC, role-switch migration, auth/me, & schedule scoping fixes	holds
+2026-12-13T14:37:08Z	petta-ai-moderation	run	a10215e	6e7de57a17df3cbd	exit 0, 0.6 s	holds
+2026-12-13T14:37:09Z	petta-alerts-and-audit	run	a10215e	ea42adeb468181a1	exit 0, 0.6 s	holds
+2026-12-13T14:37:09Z	petta-weights-and-validations	run	a10215e	ca5e4eed038f6747	exit 0, 0.6 s	holds
+2026-12-13T14:37:10Z	petta-clinic-governance-and-parity	run	a10215e	85c3d1a5fd5a772d	exit 0, 5.1 s	holds
+2026-12-13T14:37:16Z	petta-ai-moderation	sync	a10215e	6e7de57a17df3cbd	Includes R1 F4 optional-separator passport regex	holds
+2026-12-13T14:37:16Z	petta-alerts-and-audit	sync	a10215e	ea42adeb468181a1	Includes R3 F2 owner alert scoping & R3 F5 normalized audit action search	holds
+2026-12-13T14:37:17Z	petta-weights-and-validations	sync	a10215e	ca5e4eed038f6747	Includes R3 F13 explicit numeric schedule validation copy	holds

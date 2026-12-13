@@ -132,7 +132,7 @@ function AppendRecordForm({
 
   return (
     <>
-      <DialogHeader className="border-b border-slate-100 pb-3">
+      <DialogHeader className="sticky top-0 z-10 bg-white/95 backdrop-blur-sm border-b border-slate-100 pb-3 pt-1">
         <DialogTitle className="text-base font-bold text-slate-900">
           Append Health Record
         </DialogTitle>
@@ -412,12 +412,12 @@ function AppendRecordForm({
           </label>
         )}
 
-        <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-          <span className="text-[11px] text-slate-500 flex items-center gap-1">
+        <div className="sticky bottom-0 z-10 bg-white/95 backdrop-blur-sm flex items-center justify-between pt-3 pb-1 border-t border-slate-100">
+          <span className="text-[11px] text-slate-500 hidden sm:flex items-center gap-1">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
             Immutable ledger entry
           </span>
-          <div className="flex gap-2">
+          <div className="flex gap-2 ml-auto">
             <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>

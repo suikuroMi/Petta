@@ -73,7 +73,7 @@ export function maskSensitiveContent(rawText: string, maxLength = 140): string {
   const masked = rawText
     .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[REDACTED_EMAIL]')
     .replace(
-      /\b(ssn|social\s+security|tin\s*(?:number|#|:)|sss\s*(?:number|#|:)|philhealth|passport\s*(?:number|#|:)|bank\s*account|routing\s*number|iban|swift)\s*(?:is|:|=|#)?\s*[A-Z0-9-]{6,20}\b/gi,
+      /\b(ssn|social\s+security|tin\s*(?:number|#|:)|sss\s*(?:number|#|:)|philhealth|passport\s*(?:number|no\.?|#|:)?|bank\s*account|routing\s*number|iban|swift)\s*(?:is|:|=|#)?\s*[A-Z0-9-]{6,20}\b/gi,
       '$1 [REDACTED_ID]'
     )
     .replace(/\b(?:\d[ -]*?){13,19}\b/g, (match) => {
@@ -115,7 +115,7 @@ const SUSPICIOUS_URL_RE =
   /(?:https?:\/\/(?:bit\.ly|tinyurl\.com|rb\.gy|cutt\.ly|t\.co|ow\.ly)\/\S+|https?:\/\/[^\s]+\.(?:ru|tk|top|xyz|click|buzz)\/\S+)/i;
 
 const GOV_ID_OR_BANK_RE =
-  /\b(?:ssn|social\s+security|tin\s*(?:number|#|:)|sss\s*(?:number|#|:)|philhealth|passport\s*(?:number|#|:)|bank\s*account|routing\s*number|iban|swift)\s*(?:is|:|=|#)?\s*[A-Z0-9-]{6,20}\b/i;
+  /\b(?:ssn|social\s+security|tin\s*(?:number|#|:)|sss\s*(?:number|#|:)|philhealth|passport\s*(?:number|no\.?|#|:)?|bank\s*account|routing\s*number|iban|swift)\s*(?:is|:|=|#)?\s*[A-Z0-9-]{6,20}\b/i;
 
 const CREDENTIAL_LEAK_RE =
   /\b(?:my\s+)?(?:password|passcode|pin\s*code|cvv|otp|security\s*code)\s*(?:is|:|=)\s*\S{3,}/i;

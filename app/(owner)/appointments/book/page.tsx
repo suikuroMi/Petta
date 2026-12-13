@@ -31,7 +31,6 @@ function BookAppointmentContent() {
 
   const preselectedPetId = searchParams.get('petId') || '';
 
-  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [petIdState, setPetId] = useState<string>(preselectedPetId);
   const [clinicIdState, setClinicId] = useState<string>('');
   const [serviceTypeState, setServiceType] = useState<string>('');
@@ -81,6 +80,11 @@ function BookAppointmentContent() {
     ? activeClinic.services_offered.split(',').map((s) => s.trim())
     : [];
   const serviceType = serviceTypeState || availableServices[0] || '';
+  const activeStep: 1 | 2 | 3 = selectedTime
+    ? 3
+    : petId && clinicId && serviceType && selectedDateStr
+    ? 2
+    : 1;
 
   const { data: slotPayload, isLoading: slotsLoading } = useQuery<{
     is_open: boolean;
@@ -155,31 +159,24 @@ function BookAppointmentContent() {
         </p>
       </div>
 
-      {/* Step Progress Bar */}
+      {/* Step Progress Bar (updates dynamically from selections) */}
       <div className="grid grid-cols-3 gap-2 text-center text-xs font-semibold">
         {[
           { num: 1 as const, label: '1. Select Service' },
           { num: 2 as const, label: '2. Date & Time Slot' },
           { num: 3 as const, label: '3. Confirmation' },
         ].map((item) => (
-          <button
+          <div
             key={item.num}
-            type="button"
-            onClick={() => {
-              if (item.num === 1) setStep(1);
-              if (item.num === 2 && petId && clinicId && serviceType) setStep(2);
-              if (item.num === 3 && petId && clinicId && serviceType && selectedDateStr && selectedTime)
-                setStep(3);
-            }}
             className={cn(
-              'pb-2 border-b-2 transition-colors cursor-pointer',
-              step >= item.num
+              'pb-2 border-b-2 transition-colors',
+              activeStep >= item.num
                 ? 'border-emerald-600 text-emerald-700'
                 : 'border-slate-200 text-slate-400'
             )}
           >
             {item.label}
-          </button>
+          </div>
         ))}
       </div>
 
@@ -298,12 +295,10 @@ function BookAppointmentContent() {
             setSelectedDateObj(d);
             setSelectedDateStr(d ? format(d, 'yyyy-MM-dd') : '');
             setSelectedTime('');
-            if (d) setStep(2);
           }}
           selectedTime={selectedTime}
           onTimeChange={(t) => {
             setSelectedTime(t);
-            setStep(3);
           }}
           slots={slotPayload?.slots || []}
           isOpenDay={slotPayload?.is_open ?? true}

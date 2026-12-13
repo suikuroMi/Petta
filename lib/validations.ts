@@ -217,7 +217,11 @@ export const scheduleDaySchema = z
     is_open: z.boolean(),
     open_time: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Format must be HH:MM'),
     close_time: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Format must be HH:MM'),
-    max_slots_per_hour: z.coerce.number().int().min(1, 'At least 1 slot per hour').max(30),
+    max_slots_per_hour: z.coerce
+      .number({ invalid_type_error: 'Slot quota must be a whole number' })
+      .int('Slot quota must be a whole number')
+      .min(1, 'Slot quota must be at least 1 per window')
+      .max(30, 'Slot quota cannot exceed 30 per window'),
   })
   .refine((d) => !d.is_open || d.open_time < d.close_time, {
     message: 'Closing time must be after opening time',
@@ -225,11 +229,22 @@ export const scheduleDaySchema = z
   });
 
 export const clinicConfigUpdateSchema = z.object({
-  slot_duration_minutes: z.coerce.number().int().refine((v) => [30, 45, 60].includes(v), {
-    message: 'Slot duration must be 30, 45, or 60 minutes',
-  }),
-  concurrent_vets: z.coerce.number().int().min(1).max(20),
-  default_max_per_slot: z.coerce.number().int().min(1).max(30),
+  slot_duration_minutes: z.coerce
+    .number({ invalid_type_error: 'Please select a slot duration' })
+    .int()
+    .refine((v) => [30, 45, 60].includes(v), {
+      message: 'Slot duration must be 30, 45, or 60 minutes',
+    }),
+  concurrent_vets: z.coerce
+    .number({ invalid_type_error: 'Concurrent vets must be a whole number' })
+    .int('Concurrent vets must be a whole number')
+    .min(1, 'At least 1 veterinarian on duty is required')
+    .max(20, 'Concurrent vets cannot exceed 20'),
+  default_max_per_slot: z.coerce
+    .number({ invalid_type_error: 'Max patients per slot must be a whole number' })
+    .int('Max patients per slot must be a whole number')
+    .min(1, 'Max patients per slot must be at least 1')
+    .max(30, 'Max patients per slot cannot exceed 30'),
   schedules: z.array(scheduleDaySchema).min(1),
 });
 

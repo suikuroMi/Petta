@@ -148,7 +148,7 @@ export function AppointmentCalendarView({
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
-            <div className="hidden sm:flex items-center gap-2 text-[10px] text-slate-500">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
               <span className="inline-flex items-center gap-1">
                 <span className="h-2 w-2 rounded-full bg-amber-500" /> Pending
               </span>
@@ -166,7 +166,7 @@ export function AppointmentCalendarView({
               type="button"
               variant="outline"
               size="sm"
-              className="h-8 text-xs bg-white"
+              className="h-11 sm:h-8 text-xs bg-white"
               onClick={handleTodayClick}
             >
               Today
@@ -193,9 +193,8 @@ export function AppointmentCalendarView({
             const today = isToday(day);
 
             return (
-              <button
+              <div
                 key={iso}
-                type="button"
                 onClick={() => setSelectedDateStr(iso)}
                 className={cn(
                   'min-h-[4.75rem] sm:min-h-[5.75rem] p-1.5 text-left flex flex-col justify-between transition-colors cursor-pointer hover:bg-emerald-50/40',
@@ -204,17 +203,23 @@ export function AppointmentCalendarView({
                 )}
               >
                 <div className="flex items-center justify-between w-full">
-                  <span
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedDateStr(iso);
+                    }}
+                    aria-label={`Select ${iso}`}
                     className={cn(
-                      'text-[11px] font-semibold w-5 h-5 rounded-full flex items-center justify-center',
+                      'text-[11px] font-semibold w-6 h-6 rounded-full flex items-center justify-center cursor-pointer',
                       today && 'bg-emerald-600 text-white font-bold',
                       !today && selected && 'text-emerald-800 font-bold'
                     )}
                   >
                     {format(day, 'd')}
-                  </span>
+                  </button>
                   {dayAppts.length > 0 && (
-                    <span className="text-[10px] font-mono font-bold text-slate-500">
+                    <span className="text-[11px] font-mono font-bold text-slate-500">
                       {dayAppts.length}
                     </span>
                   )}
@@ -223,8 +228,10 @@ export function AppointmentCalendarView({
                 {dayAppts.length > 0 && (
                   <div className="flex sm:hidden flex-wrap items-center gap-1 mt-1" aria-label={`${dayAppts.length} appointments`}>
                     {dayAppts.slice(0, 4).map((a) => (
-                      <span
+                      <button
                         key={a.appt_id}
+                        type="button"
+                        aria-label={`${a.time_slot} ${a.pet_name ?? ''}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           setSelectedDateStr(iso);
@@ -232,13 +239,13 @@ export function AppointmentCalendarView({
                         }}
                         title={`${a.time_slot} ${a.pet_name ?? ''}`}
                         className={cn(
-                          'h-2 w-2 rounded-full shrink-0',
+                          'h-2.5 w-2.5 rounded-full shrink-0 cursor-pointer',
                           STATUS_DOT_COLOR[a.status]
                         )}
                       />
                     ))}
                     {dayAppts.length > 4 && (
-                      <span className="text-[9px] font-bold text-emerald-700">
+                      <span className="text-[10px] font-bold text-emerald-700">
                         +{dayAppts.length - 4}
                       </span>
                     )}
@@ -247,14 +254,15 @@ export function AppointmentCalendarView({
 
                 <div className="hidden sm:block space-y-0.5 w-full mt-1">
                   {dayAppts.slice(0, 2).map((a) => (
-                    <div
+                    <button
                       key={a.appt_id}
+                      type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         setSelectedDateStr(iso);
                         setDetailAppt(a);
                       }}
-                      className="flex items-center gap-1 rounded px-1 py-0.5 bg-white border border-slate-200/80 text-[10px] text-slate-700 truncate hover:border-emerald-400"
+                      className="w-full text-left flex items-center gap-1 rounded px-1 py-0.5 bg-white border border-slate-200/80 text-[11px] text-slate-700 truncate hover:border-emerald-400 cursor-pointer"
                     >
                       <span
                         className={cn(
@@ -265,15 +273,15 @@ export function AppointmentCalendarView({
                       <span className="truncate font-medium">
                         {a.time_slot} {a.pet_name}
                       </span>
-                    </div>
+                    </button>
                   ))}
                   {dayAppts.length > 2 && (
-                    <div className="text-[9px] font-semibold text-emerald-700 px-1">
+                    <div className="text-[10px] font-semibold text-emerald-700 px-1">
                       +{dayAppts.length - 2} more
                     </div>
                   )}
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>

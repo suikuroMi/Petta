@@ -300,8 +300,8 @@ export function PetWeightHistory({
         ) : (
           <div className="w-full">
             <svg
-              viewBox="0 0 500 164"
-              className="w-full h-44 select-none"
+              viewBox="0 0 500 188"
+              className="w-full h-52 sm:h-48 select-none"
               role="img"
               aria-label={`Weight progression chart for ${pet.name}`}
             >
@@ -319,7 +319,7 @@ export function PetWeightHistory({
                 return (
                   <g key={t}>
                     <line
-                      x1="40"
+                      x1="46"
                       y1={y}
                       x2="484"
                       y2={y}
@@ -327,10 +327,11 @@ export function PetWeightHistory({
                       strokeDasharray={t === 1 ? undefined : '3 3'}
                     />
                     <text
-                      x="34"
-                      y={y + 3}
+                      x="40"
+                      y={y + 4}
                       textAnchor="end"
-                      className="fill-slate-400 text-[9px] font-mono"
+                      fontSize="12"
+                      className="fill-slate-500 font-mono"
                     >
                       {val.toFixed(1)}
                     </text>
@@ -389,9 +390,10 @@ export function PetWeightHistory({
                     />
                     <text
                       x={pt.x}
-                      y={155}
+                      y={170}
                       textAnchor="middle"
-                      className="fill-slate-400 text-[8.5px] font-mono"
+                      fontSize="12"
+                      className="fill-slate-500 font-mono"
                     >
                       {pt.record.measured_at.slice(5, 10)}
                     </text>

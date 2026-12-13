@@ -45,6 +45,7 @@ import {
   maskSensitiveContent,
   persistChatFlagsAndAlerts,
 } from '@/lib/services/ai-moderation';
+import { clinicConfigUpdateSchema } from '@/lib/validations';
 import { createAlertNotification, listAlerts } from '@/lib/services/alerts';
 import { listAuditLogs } from '@/lib/services/audit-log';
 import {
@@ -1639,6 +1640,76 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
         { params: Promise.resolve({ id: String(bulkFlags[0]) }) }
       );
       assert.equal(resolveBulkRes.status, 200);
+
+      // R3 F2: Owners do not see internal critical_ai_medical alerts in bell, can dismiss own pending_appointment notice, and cannot resolve alerts
+      const ownerAlertsRes = await alertsGet(
+        authReq('http://localhost/api/alerts?status=all', ownerMariaToken)
+      );
+      assert.equal(ownerAlertsRes.status, 200);
+      const ownerAlerts = (await ownerAlertsRes.json()) as AlertNotification[];
+      assert.equal(
+        ownerAlerts.some((a) => a.category === 'critical_ai_medical'),
+        false,
+        'Owners must not receive internal clinic critical_ai_medical triage queues'
+      );
+
+      const ownerOwnNotice = await createAlertNotification(db, {
+        dedupeKey: 'r3-owner-notice-1',
+        recipientUserId: ownerMaria.user_id,
+        clinicId: 1,
+        petId: mariaPet.pet_id,
+        category: 'pending_appointment',
+        severity: 'medium',
+        title: 'Pending Appointment Confirmed',
+        message: 'Check-in opens at 09:00 AM',
+      });
+      const ownerAckOwnRes = await alertPatch(
+        authReq(`http://localhost/api/alerts/${ownerOwnNotice.alertId}`, ownerMariaToken, {
+          method: 'PATCH',
+          body: JSON.stringify({ action: 'acknowledge' }),
+        }),
+        { params: Promise.resolve({ id: String(ownerOwnNotice.alertId) }) }
+      );
+      assert.equal(ownerAckOwnRes.status, 200);
+
+      const ownerResolveDeniedRes = await alertPatch(
+        authReq(`http://localhost/api/alerts/${ownerOwnNotice.alertId}`, ownerMariaToken, {
+          method: 'PATCH',
+          body: JSON.stringify({ action: 'resolve' }),
+        }),
+        { params: Promise.resolve({ id: String(ownerOwnNotice.alertId) }) }
+      );
+      assert.equal(ownerResolveDeniedRes.status, 403);
+
+      // R3 F5: Audit history keyword search matches space-normalized displayed action labels
+      const labelSearchLogs = await listAuditLogs(adminUser, { q: 'ai flag generated' }, db);
+      assert.ok(
+        labelSearchLogs.some((l) => l.action === 'ai_flag_generated'),
+        'Audit search should match space-normalized action labels'
+      );
+
+      // R3 F13 & R1 F4 note: custom schedule bounds copy + Passport <code without "number"> masking
+      const passportMasked = maskSensitiveContent('My Passport P1234567A for travel');
+      assert.equal(passportMasked.includes('P1234567A'), false);
+
+      const badQuotaParsed = clinicConfigUpdateSchema.safeParse({
+        slot_duration_minutes: 30,
+        concurrent_vets: 2,
+        default_max_per_slot: '',
+        schedules: [
+          {
+            day_of_week: 'Monday',
+            is_open: true,
+            open_time: '08:00',
+            close_time: '17:00',
+            max_slots_per_hour: 3,
+          },
+        ],
+      });
+      assert.equal(badQuotaParsed.success, false);
+      if (!badQuotaParsed.success) {
+        assert.ok(badQuotaParsed.error.issues[0].message.includes('Max patients per slot'));
+      }
     });
   });
 });

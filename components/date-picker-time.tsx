@@ -141,6 +141,8 @@ export function DatePickerTime({
 
         <Calendar
           mode="single"
+          hideNavigation
+          classNames={{ month_caption: 'hidden', nav: 'hidden' }}
           month={visibleMonth}
           onMonthChange={setVisibleMonth}
           selected={selectedDate}

@@ -95,7 +95,7 @@ function LoginContent() {
                   placeholder="you@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className={`h-10 ${fieldErrorClass(Boolean(fieldErrors.email))}`}
+                  className={`h-11 sm:h-10 ${fieldErrorClass(Boolean(fieldErrors.email))}`}
                 />
                 <FieldError message={fieldErrors.email} />
               </div>
@@ -109,11 +109,11 @@ function LoginContent() {
                   placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className={`h-10 ${fieldErrorClass(Boolean(fieldErrors.password))}`}
+                  className={`h-11 sm:h-10 ${fieldErrorClass(Boolean(fieldErrors.password))}`}
                 />
                 <FieldError message={fieldErrors.password} />
               </div>
-              <Button type="submit" className="w-full h-10 transition-colors duration-200" disabled={loginMutation.isPending}>
+              <Button type="submit" className="w-full h-11 sm:h-10 transition-colors duration-200" disabled={loginMutation.isPending}>
                 {loginMutation.isPending ? 'Signing In...' : 'Sign In'}
               </Button>
             </form>

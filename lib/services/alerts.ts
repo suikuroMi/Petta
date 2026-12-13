@@ -131,7 +131,7 @@ export async function listAlerts(
       `(nr.recipient_user_id = ? OR nr.pet_id IN (SELECT pet_id FROM pets WHERE owner_id = ?))`
     );
     params.push(actor.user_id, actor.user_id);
-    clauses.push(`nr.category IN ('critical_ai_medical', 'urgent_medical_concern', 'pending_appointment', 'clinic_update')`);
+    clauses.push(`nr.category IN ('pending_appointment', 'clinic_update')`);
   } else if (actor.role === 'vet' || actor.role === 'staff') {
     const clinicIds = await getAssignedActiveClinicIds(db, actor);
     if (clinicIds.length === 0) return [];
@@ -225,8 +225,8 @@ export async function updateAlertStatus(
   action: 'acknowledge' | 'resolve',
   actor: User
 ): Promise<AlertNotification> {
-  if (!['vet', 'staff', 'admin'].includes(actor.role)) {
-    throw new AlertServiceError('Only clinic personnel or administrators can update alert status', 403);
+  if (!['owner', 'vet', 'staff', 'admin'].includes(actor.role)) {
+    throw new AlertServiceError('Unauthorized alert action', 403);
   }
 
   const db = await getDb();
@@ -239,7 +239,20 @@ export async function updateAlertStatus(
     throw new AlertServiceError('Alert notification not found', 404);
   }
 
-  if (actor.role !== 'admin') {
+  if (actor.role === 'owner') {
+    if (action !== 'acknowledge') {
+      throw new AlertServiceError('Pet owners cannot resolve clinic or AI moderation alerts', 403);
+    }
+    if (!['pending_appointment', 'clinic_update'].includes(existing.category)) {
+      throw new AlertServiceError('This clinical alert requires clinic review', 403);
+    }
+    const ownsTarget =
+      (existing.recipient_user_id && Number(existing.recipient_user_id) === actor.user_id) ||
+      (existing.pet_id ? await userCanAccessPet(db, actor, Number(existing.pet_id)) : false);
+    if (!ownsTarget) {
+      throw new AlertServiceError('You can only dismiss notices for your own account or pets', 403);
+    }
+  } else if (actor.role !== 'admin') {
     const clinicIds = await getAssignedActiveClinicIds(db, actor);
     if (clinicIds.length === 0) {
       throw new AlertServiceError('You do not have permission for alerts in this clinic', 403);

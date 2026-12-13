@@ -203,6 +203,13 @@ export default function AdminAiMonitoringPage() {
   const summary = data?.summary;
   const flags = data?.flags ?? [];
 
+  const groupKeyCounts = new Map<string, number>();
+  for (const f of flags) {
+    const key = `${f.session_id || f.pet_name || f.owner_user_id}:${f.category}`;
+    groupKeyCounts.set(key, (groupKeyCounts.get(key) ?? 0) + 1);
+  }
+  const seenGroupKeys = new Set<string>();
+
   const kpiCards = [
     { label: 'Total Flagged Conversations', value: summary?.total_flagged_conversations ?? 0, tone: 'text-slate-900' },
     { label: 'Critical Alerts', value: summary?.critical_alerts ?? 0, tone: 'text-red-600' },
@@ -354,7 +361,12 @@ export default function AdminAiMonitoringPage() {
         </Card>
       ) : (
         <div className="space-y-3">
-          {flags.map((flag) => (
+          {flags.map((flag) => {
+            const gKey = `${flag.session_id || flag.pet_name || flag.owner_user_id}:${flag.category}`;
+            const repeatCount = groupKeyCounts.get(gKey) ?? 1;
+            const isRepeat = seenGroupKeys.has(gKey);
+            seenGroupKeys.add(gKey);
+            return (
             <Card
               key={flag.flag_id}
               className={cn(
@@ -381,6 +393,11 @@ export default function AdminAiMonitoringPage() {
                   <Badge variant="outline" className="text-[11px]">
                     {CATEGORY_LABELS[flag.category]}
                   </Badge>
+                  {repeatCount > 1 && (
+                    <Badge variant="outline" className="text-[10px] bg-slate-50 text-slate-600">
+                      {isRepeat ? `Repeat in thread (${repeatCount}×)` : `${repeatCount}× in thread`}
+                    </Badge>
+                  )}
                   <span className="text-[11px] font-mono bg-slate-100 px-2 py-0.5 rounded text-slate-700">
                     Confidence: {Math.round(flag.confidence_score * 100)}%
                   </span>
@@ -461,7 +478,8 @@ export default function AdminAiMonitoringPage() {
                 </Button>
               </div>
             </Card>
-          ))}
+            );
+          })}
         </div>
       )}
 

@@ -16,6 +16,7 @@ import type {
   AlertNotification,
   Appointment,
   AppointmentStatus,
+  Clinic,
   ClinicSlotAvailability,
   Pet,
   SharedChatSummary,
@@ -68,6 +69,7 @@ export default function ClinicDashboard() {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
   const [calendarMonth, setCalendarMonth] = useState<Date>(startOfMonth(new Date()));
+  const [adminClinicFilter, setAdminClinicFilter] = useState<string>('all');
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Append Record modal state
@@ -93,18 +95,29 @@ export default function ClinicDashboard() {
   const [rescheduleTime, setRescheduleTime] = useState('');
   const [rescheduleErrors, setRescheduleErrors] = useState<Record<string, string>>({});
 
-  const clinicId = user?.clinic_id || 1;
+  const isAdmin = user?.role === 'admin';
+  const clinicId =
+    isAdmin && adminClinicFilter !== 'all'
+      ? Number(adminClinicFilter)
+      : user?.clinic_id || 1;
 
   const monthStr = format(calendarMonth, 'yyyy-MM');
 
+  const { data: clinicsList = [] } = useQuery<Clinic[]>({
+    queryKey: ['admin-dashboard-clinics'],
+    queryFn: async () => (await api.get<Clinic[]>('/clinics')).data,
+    enabled: Boolean(isAdmin),
+  });
+
   const { data, isLoading } = useQuery<ClinicQueuePayload>({
-    queryKey: ['clinic-appointments', viewMode, monthStr, dateFilter, statusFilter, searchQuery],
+    queryKey: ['clinic-appointments', viewMode, monthStr, dateFilter, statusFilter, searchQuery, adminClinicFilter],
     queryFn: async () => {
       const res = await api.get<ClinicQueuePayload>('/clinic/appointments', {
         params: {
           ...(viewMode === 'calendar'
             ? { month: monthStr }
             : { date: dateFilter || 'all' }),
+          ...(isAdmin && adminClinicFilter !== 'all' ? { clinic_id: Number(adminClinicFilter) } : {}),
           status: statusFilter,
           q: searchQuery || undefined,
         },
@@ -300,9 +313,9 @@ export default function ClinicDashboard() {
               <p className="text-red-800">{criticalOrHighAlerts[0].title}</p>
             </div>
           </div>
-          <Link href="/alerts" className="shrink-0">
+          <Link href={isAdmin ? '/ai-monitoring' : '/alerts'} className="shrink-0">
             <Button size="sm" variant="destructive">
-              Review Urgent Alerts →
+              {isAdmin ? 'Review AI Monitoring Alerts →' : 'Review Urgent Alerts →'}
             </Button>
           </Link>
         </div>
@@ -354,17 +367,40 @@ export default function ClinicDashboard() {
               : `Patient Queue — ${formatDateDisplay(dateFilter)}`}
           </h1>
           <p className="text-xs text-slate-500">
-            {user?.clinic_name || 'Healthy Paws Vet Hospital'} • Live capacity-controlled queue
+            {isAdmin
+              ? adminClinicFilter === 'all'
+                ? 'All Partner Veterinary Facilities • System-wide live queue monitor'
+                : `${
+                    clinicsList.find((c) => String(c.clinic_id) === adminClinicFilter)?.clinic_name ||
+                    `Clinic #${adminClinicFilter}`
+                  } • Filtered live queue monitor`
+              : `${user?.clinic_name || 'Healthy Paws Vet Hospital'} • Live capacity-controlled queue`}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+          {isAdmin && clinicsList.length > 0 && (
+            <Select value={adminClinicFilter} onValueChange={setAdminClinicFilter}>
+              <SelectTrigger className="w-48 h-11 lg:h-9 text-xs bg-white">
+                <SelectValue placeholder="All Partner Clinics" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Partner Clinics</SelectItem>
+                {clinicsList.map((c) => (
+                  <SelectItem key={c.clinic_id} value={String(c.clinic_id)}>
+                    {c.clinic_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+
           <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
             <button
               type="button"
               onClick={() => setViewMode('list')}
               className={cn(
-                'px-2.5 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer',
+                'min-h-[44px] lg:min-h-[34px] px-3 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer',
                 viewMode === 'list' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-50'
               )}
             >
@@ -374,7 +410,7 @@ export default function ClinicDashboard() {
               type="button"
               onClick={() => setViewMode('calendar')}
               className={cn(
-                'px-2.5 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer',
+                'min-h-[44px] lg:min-h-[34px] px-3 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer',
                 viewMode === 'calendar' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-50'
               )}
             >
@@ -383,30 +419,32 @@ export default function ClinicDashboard() {
           </div>
 
           <div className="relative min-w-[180px] flex-1 sm:flex-initial sm:w-52">
-            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-3.5 lg:top-2.5" />
             <Input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search pet or owner..."
-              className="pl-8 h-9 text-xs bg-white"
+              className="pl-8 h-11 lg:h-9 text-xs bg-white"
             />
           </div>
 
-          <Select
-            value={dateFilter === 'all' ? 'all' : dateFilter === todayStr ? 'today' : 'custom'}
-            onValueChange={(val) => {
-              if (val === 'today') setDateFilter(todayStr);
-              if (val === 'all') setDateFilter('all');
-            }}
-          >
-            <SelectTrigger className="w-32 h-9 text-xs bg-white">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="today">Today</SelectItem>
-              <SelectItem value="all">All Dates</SelectItem>
-            </SelectContent>
-          </Select>
+          {viewMode === 'list' && (
+            <Select
+              value={dateFilter === 'all' ? 'all' : dateFilter === todayStr ? 'today' : 'custom'}
+              onValueChange={(val) => {
+                if (val === 'today') setDateFilter(todayStr);
+                if (val === 'all') setDateFilter('all');
+              }}
+            >
+              <SelectTrigger className="w-32 h-11 lg:h-9 text-xs bg-white">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="today">Today</SelectItem>
+                <SelectItem value="all">All Dates</SelectItem>
+              </SelectContent>
+            </Select>
+          )}
 
           <Select value={statusFilter} onValueChange={setStatusFilter}>
             <SelectTrigger className="w-36 h-9 text-xs bg-white">

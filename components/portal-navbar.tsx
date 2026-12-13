@@ -226,15 +226,13 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
                             <p className="text-red-800/90 leading-relaxed line-clamp-2">
                               {alert.message}
                             </p>
-                            {user.role !== 'owner' && (
-                              <button
-                                type="button"
-                                onClick={() => ackAlertMutation.mutate(alert.alert_id)}
-                                className="text-[10px] font-semibold text-red-700 hover:underline cursor-pointer"
-                              >
-                                Acknowledge
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => ackAlertMutation.mutate(alert.alert_id)}
+                              className="text-[10px] font-semibold text-red-700 hover:underline cursor-pointer"
+                            >
+                              {user.role === 'owner' ? 'Dismiss' : 'Acknowledge'}
+                            </button>
                           </div>
                         ))}
                       </div>

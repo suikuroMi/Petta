@@ -23,17 +23,17 @@ import {
 export default function OwnerOverviewPage() {
   const { data: user } = useAuth();
 
-  const { data: pets = [] } = useQuery<Pet[]>({
+  const { data: pets = [], isLoading: petsLoading } = useQuery<Pet[]>({
     queryKey: ['my-pets'],
     queryFn: async () => (await api.get<Pet[]>('/pets')).data,
   });
 
-  const { data: appointments = [] } = useQuery<Appointment[]>({
+  const { data: appointments = [], isLoading: apptsLoading } = useQuery<Appointment[]>({
     queryKey: ['my-appointments'],
     queryFn: async () => (await api.get<Appointment[]>('/appointments')).data,
   });
 
-  const { data: notifications = [] } = useQuery<ReminderNotification[]>({
+  const { data: notifications = [], isLoading: notifsLoading } = useQuery<ReminderNotification[]>({
     queryKey: ['notifications', user?.user_id],
     queryFn: async () => (await api.get<ReminderNotification[]>('/notifications')).data,
   });
@@ -74,25 +74,37 @@ export default function OwnerOverviewPage() {
         <Card>
           <CardContent className="p-4">
             <p className="text-xs font-semibold uppercase text-slate-400">Registered Pets</p>
-            <p className="text-2xl font-bold text-slate-900 mt-1">{pets.length} Companions</p>
+            {petsLoading ? (
+              <div className="h-8 w-32 bg-slate-100 rounded animate-pulse mt-1" />
+            ) : (
+              <p className="text-2xl font-bold text-slate-900 mt-1">{pets.length} Companions</p>
+            )}
             <p className="text-[11px] text-slate-500 mt-0.5">Active digital health passports</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-4">
             <p className="text-xs font-semibold uppercase text-slate-400">Upcoming Visits</p>
-            <p className="text-2xl font-bold text-emerald-600 mt-1">
-              {upcomingAppts.length} Scheduled
-            </p>
+            {apptsLoading ? (
+              <div className="h-8 w-28 bg-emerald-50 rounded animate-pulse mt-1" />
+            ) : (
+              <p className="text-2xl font-bold text-emerald-600 mt-1">
+                {upcomingAppts.length} Scheduled
+              </p>
+            )}
             <p className="text-[11px] text-slate-500 mt-0.5">Real-time clinic reservations</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-4">
             <p className="text-xs font-semibold uppercase text-slate-400">Preventive Alerts</p>
-            <p className="text-2xl font-bold text-amber-600 mt-1">
-              {reminderAlerts.length} Due Soon
-            </p>
+            {notifsLoading ? (
+              <div className="h-8 w-24 bg-amber-50 rounded animate-pulse mt-1" />
+            ) : (
+              <p className="text-2xl font-bold text-amber-600 mt-1">
+                {reminderAlerts.length} Due Soon
+              </p>
+            )}
             <p className="text-[11px] text-slate-500 mt-0.5">Vaccines &amp; deworming cycles</p>
           </CardContent>
         </Card>
@@ -111,7 +123,12 @@ export default function OwnerOverviewPage() {
               </Link>
             </CardHeader>
             <CardContent className="space-y-2.5">
-              {pets.length === 0 ? (
+              {petsLoading ? (
+                <div className="space-y-2">
+                  <div className="h-14 rounded-xl bg-slate-100 animate-pulse" />
+                  <div className="h-14 rounded-xl bg-slate-100 animate-pulse" />
+                </div>
+              ) : pets.length === 0 ? (
                 <p className="text-xs text-slate-500 py-3">
                   No pets registered yet. Add your first pet to start tracking vaccinations.
                 </p>
@@ -160,7 +177,12 @@ export default function OwnerOverviewPage() {
               </Link>
             </CardHeader>
             <CardContent className="space-y-2.5">
-              {upcomingAppts.length === 0 ? (
+              {apptsLoading ? (
+                <div className="space-y-2">
+                  <div className="h-14 rounded-xl bg-slate-100 animate-pulse" />
+                  <div className="h-14 rounded-xl bg-slate-100 animate-pulse" />
+                </div>
+              ) : upcomingAppts.length === 0 ? (
                 <div className="text-center py-6 space-y-2">
                   <p className="text-xs text-slate-500">No upcoming clinic appointments.</p>
                   <Link href="/appointments/book">
@@ -203,7 +225,12 @@ export default function OwnerOverviewPage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2.5">
-              {notifications.length === 0 ? (
+              {notifsLoading ? (
+                <div className="space-y-2">
+                  <div className="h-14 rounded-xl bg-slate-100 animate-pulse" />
+                  <div className="h-14 rounded-xl bg-slate-100 animate-pulse" />
+                </div>
+              ) : notifications.length === 0 ? (
                 <p className="text-xs text-slate-500">Everything is up to date.</p>
               ) : (
                 notifications.slice(0, 5).map((n) => (

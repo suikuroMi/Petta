@@ -51,7 +51,7 @@ const PORTAL_ROLES = [
 
 export default function LandingPage() {
   const { data: user } = useAuth();
-  const [showRolePortals, setShowRolePortals] = useState(false);
+  const [showRolePortals, setShowRolePortals] = useState(true);
 
   return (
     <div className="min-h-[100dvh] w-full max-w-[100vw] overflow-x-hidden bg-slate-50 text-slate-900">
@@ -123,6 +123,15 @@ export default function LandingPage() {
                       Create Account
                     </Button>
                   </Link>
+                  <a href="#portal-roles">
+                    <Button
+                      size="lg"
+                      variant="ghost"
+                      onClick={() => setShowRolePortals(true)}
+                    >
+                      View Portal Roles
+                    </Button>
+                  </a>
                 </>
               )}
             </div>
@@ -141,9 +150,9 @@ export default function LandingPage() {
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-3">
               <CalendarCheck className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
               <div>
-                <p className="text-xs font-bold text-slate-900">ACID Slot Capacity Engine</p>
+                <p className="text-xs font-bold text-slate-900">Real-Time Clinic Capacity</p>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Real-time hourly quotas prevent overbooking. Cancellations free slots right away.
+                  Live appointment quotas prevent overbooking. Cancellations free slots right away.
                 </p>
               </div>
             </div>
@@ -151,11 +160,10 @@ export default function LandingPage() {
               <Bot className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
               <div>
                 <p className="text-xs font-bold text-slate-900">
-                  Clinical Safety Governor &amp; AI Assistant
+                  Emergency &amp; Allergy Safety Assistant
                 </p>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Safety rules check emergency signs, pet allergies, and weight trends in English and
-                  Taglish.
+                  Automated checks catch red-flag symptoms, pet allergies, and weight trends in English and Taglish.
                 </p>
               </div>
             </div>
@@ -163,7 +171,7 @@ export default function LandingPage() {
         </section>
 
         {/* Role-Based Portals Directory (requires real login) */}
-        <section className={showRolePortals ? 'space-y-4' : 'hidden'}>
+        <section id="portal-roles" className={showRolePortals ? 'space-y-4' : 'hidden'}>
           <div>
             <h2 className="text-xl font-bold text-slate-900">Role-Based Portals</h2>
             <p className="text-xs text-slate-500">

@@ -575,7 +575,7 @@ export default function AdminClinicsGovernancePage() {
               <div className="py-6 text-center text-xs text-slate-500">Loading clinics...</div>
             ) : (
               <>
-                <div className="md:hidden space-y-3">
+                <div className="lg:hidden space-y-3">
                   {filteredClinics.map((clinic) => (
                     <div
                       key={clinic.clinic_id}
@@ -629,7 +629,7 @@ export default function AdminClinicsGovernancePage() {
                         <Button
                           size="sm"
                           variant="outline"
-                          className="h-9 text-xs"
+                          className="text-xs"
                           onClick={() => setDetailClinic(clinic)}
                         >
                           <Eye className="h-3.5 w-3.5" /> Details
@@ -637,7 +637,7 @@ export default function AdminClinicsGovernancePage() {
                         <Button
                           size="sm"
                           variant="outline"
-                          className="h-9 text-xs"
+                          className="text-xs"
                           onClick={() => openEditClinic(clinic)}
                         >
                           <Pencil className="h-3.5 w-3.5" /> Edit
@@ -645,7 +645,7 @@ export default function AdminClinicsGovernancePage() {
                         <Button
                           size="sm"
                           variant="outline"
-                          className="h-9 text-xs"
+                          className="text-xs"
                           onClick={() =>
                             toggleClinicFlagsMutation.mutate({
                               clinic_id: clinic.clinic_id,
@@ -659,7 +659,7 @@ export default function AdminClinicsGovernancePage() {
                           size="sm"
                           variant="outline"
                           className={cn(
-                            'h-9 text-xs',
+                            'text-xs',
                             clinic.is_active !== false
                               ? 'text-red-600 border-red-200 hover:bg-red-50'
                               : 'text-emerald-700 border-emerald-200 hover:bg-emerald-50'
@@ -677,7 +677,7 @@ export default function AdminClinicsGovernancePage() {
                     </div>
                   ))}
                 </div>
-                <div className="hidden md:block">
+                <div className="hidden lg:block">
                   <Table>
                 <TableHeader>
                   <TableRow>
@@ -829,7 +829,7 @@ export default function AdminClinicsGovernancePage() {
                 <div className="py-6 text-center text-xs text-slate-500">Loading staff...</div>
               ) : (
                 <>
-                  <div className="md:hidden space-y-3">
+                  <div className="lg:hidden space-y-3">
                     {staffList.map((staff) => (
                       <div
                         key={staff.user_id}
@@ -870,7 +870,7 @@ export default function AdminClinicsGovernancePage() {
                           <Button
                             size="sm"
                             variant="outline"
-                            className="h-9 text-xs"
+                            className="text-xs"
                             onClick={() => openEditPerson(staff)}
                           >
                             <Pencil className="h-3.5 w-3.5" /> Edit
@@ -878,7 +878,7 @@ export default function AdminClinicsGovernancePage() {
                           <Button
                             size="sm"
                             variant="outline"
-                            className="h-9 text-xs"
+                            className="text-xs"
                             disabled={staff.is_active === false}
                             onClick={() => {
                               setAssignTarget(staff);
@@ -894,7 +894,7 @@ export default function AdminClinicsGovernancePage() {
                             size="sm"
                             variant="outline"
                             className={cn(
-                              'h-9 text-xs',
+                              'text-xs',
                               staff.is_active !== false
                                 ? 'text-red-600 border-red-200'
                                 : 'text-emerald-700 border-emerald-200'
@@ -912,7 +912,7 @@ export default function AdminClinicsGovernancePage() {
                       </div>
                     ))}
                   </div>
-                  <div className="hidden md:block">
+                  <div className="hidden lg:block">
                     <Table>
                   <TableHeader>
                     <TableRow>
@@ -1087,7 +1087,7 @@ export default function AdminClinicsGovernancePage() {
               </Button>
             </CardHeader>
             <CardContent>
-              <div className="md:hidden space-y-3">
+              <div className="lg:hidden space-y-3">
                 {vetsList.map((vet) => (
                   <div
                     key={vet.user_id}
@@ -1128,7 +1128,7 @@ export default function AdminClinicsGovernancePage() {
                       <Button
                         size="sm"
                         variant="outline"
-                        className="h-9 text-xs"
+                        className="text-xs"
                         onClick={() => openEditPerson(vet)}
                       >
                         <Pencil className="h-3.5 w-3.5" /> Edit
@@ -1136,7 +1136,7 @@ export default function AdminClinicsGovernancePage() {
                       <Button
                         size="sm"
                         variant="outline"
-                        className="h-9 text-xs"
+                        className="text-xs"
                         disabled={vet.is_active === false}
                         onClick={() => {
                           setAssignTarget(vet);
@@ -1152,7 +1152,7 @@ export default function AdminClinicsGovernancePage() {
                         size="sm"
                         variant="outline"
                         className={cn(
-                          'h-9 text-xs',
+                          'text-xs',
                           vet.is_active !== false
                             ? 'text-red-600 border-red-200'
                             : 'text-emerald-700 border-emerald-200'
@@ -1170,7 +1170,7 @@ export default function AdminClinicsGovernancePage() {
                   </div>
                 ))}
               </div>
-              <div className="hidden md:block">
+              <div className="hidden lg:block">
                 <Table>
                 <TableHeader>
                   <TableRow>
@@ -1413,7 +1413,7 @@ export default function AdminClinicsGovernancePage() {
       {/* Clinic Create / Edit Dialog */}
       <Dialog open={!!clinicModalMode} onOpenChange={(o) => !o && setClinicModalMode(null)}>
         <DialogContent className="w-[min(calc(100vw-2rem),32rem)] max-h-[85dvh] overflow-y-auto">
-          <DialogHeader>
+          <DialogHeader className="sticky top-0 z-10 bg-white/95 backdrop-blur-sm pb-2 border-b border-slate-100">
             <DialogTitle>
               {clinicModalMode === 'edit' ? 'Edit Clinic Information' : 'Register Partner Clinic'}
             </DialogTitle>
@@ -1505,7 +1505,7 @@ export default function AdminClinicsGovernancePage() {
               <FieldError message={clinicFieldErrors.services_offered} />
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <div className="sticky bottom-0 z-10 bg-white/95 backdrop-blur-sm flex justify-end gap-2 pt-3 pb-1 border-t border-slate-100">
               <Button type="button" variant="outline" size="sm" onClick={() => setClinicModalMode(null)}>
                 Cancel
               </Button>
@@ -1520,7 +1520,7 @@ export default function AdminClinicsGovernancePage() {
       {/* Personnel Create / Edit Dialog */}
       <Dialog open={!!personModalMode} onOpenChange={(o) => !o && setPersonModalMode(null)}>
         <DialogContent className="w-[min(calc(100vw-2rem),32rem)] max-h-[85dvh] overflow-y-auto">
-          <DialogHeader>
+          <DialogHeader className="sticky top-0 z-10 bg-white/95 backdrop-blur-sm pb-2 border-b border-slate-100">
             <DialogTitle>
               {personModalMode === 'edit'
                 ? 'Edit Personnel Account'
@@ -1665,7 +1665,7 @@ export default function AdminClinicsGovernancePage() {
               </div>
             )}
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <div className="sticky bottom-0 z-10 bg-white/95 backdrop-blur-sm flex justify-end gap-2 pt-3 pb-1 border-t border-slate-100">
               <Button type="button" variant="outline" size="sm" onClick={() => setPersonModalMode(null)}>
                 Cancel
               </Button>

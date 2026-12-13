@@ -122,9 +122,9 @@ export async function listAuditLogs(
   if (q) {
     const pattern = `%${q}%`;
     clauses.push(
-      `(LOWER(CAST(a.record_id AS TEXT)) LIKE ? OR LOWER(a.record_type) LIKE ? OR LOWER(a.action) LIKE ? OR LOWER(COALESCE(u.full_name, '')) LIKE ? OR LOWER(COALESCE(p.name, '')) LIKE ? OR LOWER(COALESCE(c.clinic_name, '')) LIKE ? OR LOWER(COALESCE(a.new_value_json, '')) LIKE ? OR LOWER(COALESCE(a.previous_value_json, '')) LIKE ?)`
+      `(LOWER(CAST(a.record_id AS TEXT)) LIKE ? OR LOWER(a.record_type) LIKE ? OR REPLACE(LOWER(a.record_type), '_', ' ') LIKE ? OR LOWER(a.action) LIKE ? OR REPLACE(LOWER(a.action), '_', ' ') LIKE ? OR LOWER(COALESCE(u.full_name, '')) LIKE ? OR LOWER(COALESCE(p.name, '')) LIKE ? OR LOWER(COALESCE(c.clinic_name, '')) LIKE ? OR LOWER(COALESCE(a.new_value_json, '')) LIKE ? OR LOWER(COALESCE(a.previous_value_json, '')) LIKE ?)`
     );
-    params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern);
+    params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern);
   }
 
   const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';

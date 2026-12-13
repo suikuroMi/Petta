@@ -144,7 +144,7 @@ export default function MyAppointmentsPage() {
               type="button"
               onClick={() => setViewMode('list')}
               className={cn(
-                'px-2.5 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors',
+                'min-h-[44px] lg:min-h-[34px] px-3 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors',
                 viewMode === 'list'
                   ? 'bg-emerald-600 text-white'
                   : 'text-slate-600 hover:bg-slate-50'
@@ -156,7 +156,7 @@ export default function MyAppointmentsPage() {
               type="button"
               onClick={() => setViewMode('calendar')}
               className={cn(
-                'px-2.5 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors',
+                'min-h-[44px] lg:min-h-[34px] px-3 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors',
                 viewMode === 'calendar'
                   ? 'bg-emerald-600 text-white'
                   : 'text-slate-600 hover:bg-slate-50'
@@ -198,7 +198,7 @@ export default function MyAppointmentsPage() {
             type="button"
             onClick={() => setTab(t.id)}
             className={cn(
-              'px-2.5 sm:px-3.5 py-2 whitespace-nowrap transition-colors cursor-pointer',
+              'min-h-[44px] lg:min-h-[36px] px-2.5 sm:px-3.5 py-2 whitespace-nowrap transition-colors cursor-pointer',
               tab === t.id
                 ? 'font-semibold text-emerald-700 border-b-2 border-emerald-600'
                 : 'text-slate-500 hover:text-slate-800'
