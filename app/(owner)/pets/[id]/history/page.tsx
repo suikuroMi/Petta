@@ -144,7 +144,7 @@ export default function PetHealthPassportPage({
       </div>
 
       {/* Category Filter Tabs */}
-      <div className="no-print flex gap-2 overflow-x-auto pb-1 text-xs border-b border-slate-200">
+      <div className="no-print flex flex-wrap gap-1.5 pb-1 text-xs border-b border-slate-200">
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
           return (

@@ -526,7 +526,7 @@ export default function AdminClinicsGovernancePage() {
 
       {/* Navigation Tabs + Search */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-2">
-        <div className="flex gap-2 text-xs overflow-x-auto">
+        <div className="flex flex-wrap gap-1.5 text-xs">
           {[
             { id: 'clinics' as const, label: `Clinics (${clinics.length})`, icon: Building2 },
             { id: 'staff' as const, label: `Clinic Staff (${staffList.length})`, icon: Users },

@@ -359,7 +359,7 @@ export default function ClinicDashboard() {
             </button>
           </div>
 
-          <div className="relative flex-1 sm:w-52">
+          <div className="relative min-w-[180px] flex-1 sm:flex-initial sm:w-52">
             <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2.5" />
             <Input
               value={searchQuery}

@@ -94,12 +94,12 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
           </Link>
 
           {portalTag && (
-            <span className="hidden sm:inline-block text-xs bg-slate-100 border border-slate-200 text-slate-700 font-bold px-2 py-0.5 rounded uppercase tracking-wider shrink-0">
+            <span className="inline-block text-xs bg-slate-100 border border-slate-200 text-slate-700 font-bold px-2 py-0.5 rounded uppercase tracking-wider shrink-0">
               {portalTag}
             </span>
           )}
 
-          <nav className="hidden md:flex items-center gap-3 lg:gap-5 text-xs lg:text-sm font-medium min-w-0">
+          <nav className="hidden lg:flex items-center gap-4 xl:gap-5 text-sm font-medium min-w-0">
             {navItems.map((item) => {
               const active =
                 pathname === item.href ||
@@ -293,7 +293,7 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
       </header>
 
       <nav
-        className="no-print md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 grid py-1 px-1 w-full max-w-[100vw] shadow-lg"
+        className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 grid py-1 px-1 w-full max-w-[100vw] shadow-lg"
         style={{ gridTemplateColumns: `repeat(${Math.max(1, navItems.length)}, minmax(0, 1fr))` }}
       >
         {navItems.map((item) => {

@@ -255,7 +255,7 @@ export default function AdminAiMonitoringPage() {
       )}
 
       {/* 10 Required Summary Metrics */}
-      <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      <section className="grid grid-cols-2 md:grid-cols-5 gap-3">
         {kpiCards.map((card) => (
           <div key={card.label} className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-sm">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 leading-tight">
