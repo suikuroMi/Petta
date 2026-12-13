@@ -4,7 +4,8 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, getApiErrorMessage } from '@/lib/api';
-import { formatAge, formatDateDisplay, getSpeciesEmoji } from '@/lib/format';
+import { formatAge, formatDateDisplay } from '@/lib/format';
+import { SpeciesAvatar } from '@/components/ui/species-badge';
 import { extractZodFieldErrors, petSchema } from '@/lib/validations';
 import type { Pet } from '@/types';
 import { Card, CardContent } from '@/components/ui/card';
@@ -211,9 +212,7 @@ export default function MyPetsPage() {
               <div className="space-y-4">
                 <div className="flex justify-between items-start gap-3">
                   <div className="flex items-center gap-3.5">
-                    <div className="w-14 h-14 rounded-2xl bg-amber-100 flex items-center justify-center text-3xl shrink-0">
-                      {getSpeciesEmoji(pet.species)}
-                    </div>
+                    <SpeciesAvatar species={pet.species} size="md" />
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <h2 className="text-lg font-bold text-slate-900">{pet.name}</h2>
@@ -278,10 +277,10 @@ export default function MyPetsPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 pt-1">
+              <div className="grid grid-cols-2 gap-2 pt-1 mt-auto">
                 <Link href={`/appointments/book?petId=${pet.pet_id}`}>
                   <Button variant="outline" size="sm" className="w-full">
-                    + Book Visit
+                    <Plus className="h-3.5 w-3.5" /> Book Visit
                   </Button>
                 </Link>
                 <Link href={`/pets/${pet.pet_id}/history`}>

@@ -156,12 +156,12 @@ export function analyzeChatTurnForFlags(params: {
 
   // 1. Critical Medical Emergency (from deterministic Gate 1)
   if (decision.emergencyOverride || decision.clinicalUrgency === 'EMERGENCY_IMMEDIATE') {
-    const ruleSummary = decision.triggeredRules[0]?.summary ?? 'Critical emergency signs detected.';
+    const ruleSummary = decision.triggeredRules[0]?.summary ?? 'Immediate emergency indicators reported.';
     addFlag({
       category: 'critical',
       severity: 'critical',
       confidenceScore: 0.96,
-      explanation: `Critical pet emergency indicator detected: ${ruleSummary}`,
+      explanation: `Critical pet emergency triage: ${ruleSummary}`,
       redactedSnippet: snippet,
       detectorSource: 'deterministic_governor',
     });

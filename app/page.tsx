@@ -66,7 +66,7 @@ export default function LandingPage() {
             <span>Petta</span>
           </button>
           <Badge variant="default" className="hidden sm:inline-flex">
-            CS318 Working Prototype
+            Partner Clinic Network
           </Badge>
         </div>
 
@@ -143,7 +143,7 @@ export default function LandingPage() {
               <div>
                 <p className="text-xs font-bold text-slate-900">ACID Slot Capacity Engine</p>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Real-time hourly quotas prevent overbooking; cancellations immediately free slots.
+                  Real-time hourly quotas prevent overbooking. Cancellations free slots right away.
                 </p>
               </div>
             </div>
@@ -154,7 +154,8 @@ export default function LandingPage() {
                   Clinical Safety Governor &amp; AI Assistant
                 </p>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Temporal EHR provenance, EN/Taglish clause triage &amp; provisional cited rules with offline parity.
+                  Safety rules check emergency signs, pet allergies, and weight trends in English and
+                  Taglish.
                 </p>
               </div>
             </div>

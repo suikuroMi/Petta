@@ -622,7 +622,7 @@ export default function AdminClinicsGovernancePage() {
                       <div className="text-xs text-slate-500 flex flex-wrap gap-x-3 gap-y-1">
                         <span>{clinic.operating_hours || 'Mon-Sat 08:30 AM - 05:30 PM'}</span>
                         <span>
-                          {clinic.vet_count ?? 0} Vets • {clinic.staff_count ?? 0} Staff
+                          {clinic.vet_count ?? 0} {clinic.vet_count === 1 ? 'Vet' : 'Vets'} • {clinic.staff_count ?? 0} Staff
                         </span>
                       </div>
                       <div className="flex flex-wrap gap-1.5 pt-1">
@@ -711,7 +711,7 @@ export default function AdminClinicsGovernancePage() {
                         {clinic.operating_hours || 'Mon-Sat 08:30 AM - 05:30 PM'}
                       </TableCell>
                       <TableCell className="text-[11px] text-slate-600">
-                        {clinic.vet_count ?? 0} Vets • {clinic.staff_count ?? 0} Staff
+                        {clinic.vet_count ?? 0} {clinic.vet_count === 1 ? 'Vet' : 'Vets'} • {clinic.staff_count ?? 0} Staff
                       </TableCell>
                       <TableCell className="space-y-1">
                         <div>

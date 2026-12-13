@@ -164,7 +164,7 @@ export default function ClinicAlertsPage() {
                       >
                         {alert.severity}
                       </span>
-                      <Badge variant="outline" className="text-[10px]">
+                      <Badge variant="outline" className="text-[10px] capitalize">
                         {alert.category.replace(/_/g, ' ')}
                       </Badge>
                       <span className="text-xs font-bold text-slate-900">{alert.title}</span>

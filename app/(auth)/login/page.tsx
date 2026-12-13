@@ -48,27 +48,27 @@ function LoginContent() {
   };
 
   return (
-    <div className="min-h-[100dvh] w-full max-w-[100vw] overflow-x-hidden flex flex-col items-center justify-center p-[clamp(1rem,3vw,1.5rem)] bg-slate-50">
-      <div className="w-full max-w-[24rem] space-y-4">
+    <div className="min-h-[100dvh] w-full max-w-[100vw] overflow-x-hidden flex flex-col items-center justify-center py-3 px-4 bg-slate-50">
+      <div className="w-full max-w-[24rem] space-y-2.5">
         <Link
           href="/"
-          className="text-xs font-semibold text-slate-500 hover:text-emerald-600 inline-flex items-center gap-1"
+          className="text-xs font-semibold text-slate-500 hover:text-emerald-600 inline-flex items-center gap-1 min-h-[36px]"
         >
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Home
         </Link>
 
         <Card className="w-full">
-          <CardHeader className="text-center space-y-1">
-            <div className="text-2xl font-bold text-emerald-600 mb-1 flex items-center justify-center gap-2">
-              <PawPrint className="h-6 w-6 text-emerald-600 shrink-0" aria-hidden="true" />
+          <CardHeader className="text-center space-y-1 pb-3 pt-4">
+            <div className="text-xl font-bold text-emerald-600 flex items-center justify-center gap-2">
+              <PawPrint className="h-5 w-5 text-emerald-600 shrink-0" aria-hidden="true" />
               <span>Petta</span>
             </div>
-            <CardTitle className="text-xl">Sign in to your account</CardTitle>
+            <CardTitle className="text-lg">Sign in to your account</CardTitle>
             <p className="text-xs text-slate-500">
               Sign in required to view pet health records and appointments
             </p>
           </CardHeader>
-          <CardContent className="space-y-4">
+          <CardContent className="space-y-3 pb-4">
             {errorMessage && (
               <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0" />
@@ -76,8 +76,8 @@ function LoginContent() {
               </div>
             )}
 
-            <form onSubmit={handleLogin} className="space-y-3.5">
-              <div className="space-y-1.5">
+            <form onSubmit={handleLogin} className="space-y-2.5">
+              <div className="space-y-1">
                 <Label htmlFor="email" className="text-xs font-semibold text-slate-700">
                   Email
                 </Label>
@@ -87,11 +87,11 @@ function LoginContent() {
                   placeholder="you@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="h-11"
+                  className="h-10"
                   required
                 />
               </div>
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <Label htmlFor="password" className="text-xs font-semibold text-slate-700">
                   Password
                 </Label>
@@ -101,11 +101,11 @@ function LoginContent() {
                   placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="h-11"
+                  className="h-10"
                   required
                 />
               </div>
-              <Button type="submit" className="w-full h-11 transition-colors duration-200" disabled={loginMutation.isPending}>
+              <Button type="submit" className="w-full h-10 transition-colors duration-200" disabled={loginMutation.isPending}>
                 {loginMutation.isPending ? 'Signing In...' : 'Sign In'}
               </Button>
             </form>

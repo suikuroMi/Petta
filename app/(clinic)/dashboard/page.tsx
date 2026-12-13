@@ -108,8 +108,11 @@ export default function ClinicDashboard() {
   const { data: urgentAlerts = [] } = useQuery<AlertNotification[]>({
     queryKey: ['clinic-dashboard-urgent-alerts'],
     queryFn: async () =>
-      (await api.get<AlertNotification[]>('/alerts', { params: { status: 'open', limit: 5 } }))
-        .data,
+      (
+        await api.get<AlertNotification[]>('/alerts', {
+          params: { status: 'unresolved', limit: 5 },
+        })
+      ).data,
   });
 
   const { data: clinicVets = [] } = useQuery<Array<{ user_id: number; full_name: string }>>({

@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/hooks/use-auth';
-import { formatAge, formatDateDisplay, formatTimeDisplay, getSpeciesEmoji } from '@/lib/format';
+import { formatAge, formatDateDisplay, formatTimeDisplay } from '@/lib/format';
+import { SpeciesAvatar } from '@/components/ui/species-badge';
 import type { Appointment, Pet, ReminderNotification } from '@/types';
 import { AppointmentStatusBadge } from '@/components/status-badge';
 import { Button } from '@/components/ui/button';
@@ -121,9 +122,7 @@ export default function OwnerOverviewPage() {
                     className="p-3 border border-slate-200 rounded-xl flex items-center justify-between gap-3 hover:border-slate-300 transition-colors"
                   >
                     <div className="flex items-center gap-3">
-                      <div className="w-11 h-11 rounded-xl bg-amber-100 flex items-center justify-center text-2xl shrink-0">
-                        {getSpeciesEmoji(pet.species)}
-                      </div>
+                      <SpeciesAvatar species={pet.species} size="sm" />
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-bold text-slate-900">{pet.name}</span>
@@ -177,7 +176,7 @@ export default function OwnerOverviewPage() {
                     <div className="space-y-0.5">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-bold text-slate-900">
-                          {appt.pet_name} — {appt.service_type}
+                          {appt.pet_name}: {appt.service_type}
                         </span>
                         <AppointmentStatusBadge status={appt.status} />
                       </div>
@@ -230,17 +229,17 @@ export default function OwnerOverviewPage() {
           <Card className="border-emerald-200 bg-emerald-50/40">
             <CardHeader className="pb-2">
               <CardTitle className="flex items-center gap-2 text-sm text-emerald-900">
-                <Bot className="h-4 w-4 text-emerald-600" /> AI Care Assistant (Phase 2)
+                <Bot className="h-4 w-4 text-emerald-600" /> AI Care Assistant
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3 text-xs text-emerald-950/80">
               <p className="leading-relaxed">
-                The UI shell and emergency escalation layout are ready. Model training, clinical
-                guardrails, and Gemini RAG integration will be built in the next milestone.
+                Ask symptom questions with allergy safety checks, emergency escalation alerts, and
+                instant clinic appointment drafting.
               </p>
               <Link href="/assistant" className="block">
                 <Button size="sm" variant="outline" className="w-full bg-white">
-                  Preview Care Assistant UI <ArrowRight className="h-3.5 w-3.5" />
+                  Open Care Assistant <ArrowRight className="h-3.5 w-3.5" />
                 </Button>
               </Link>
             </CardContent>

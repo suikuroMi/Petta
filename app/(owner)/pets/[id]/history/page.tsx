@@ -4,7 +4,8 @@ import { use, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { formatAge, formatDateDisplay, getSpeciesEmoji } from '@/lib/format';
+import { formatAge, formatDateDisplay } from '@/lib/format';
+import { SpeciesAvatar } from '@/components/ui/species-badge';
 import type { HealthRecord, Pet, RecordType } from '@/types';
 import { PetWeightHistory } from '@/components/pet-weight-history';
 import { AuditHistoryPanel } from '@/components/audit-history-panel';
@@ -89,9 +90,7 @@ export default function PetHealthPassportPage({
       {/* Pet Profile Card */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 shadow-sm">
         <div className="flex items-center gap-4">
-          <div className="w-16 h-16 rounded-2xl bg-amber-100 flex items-center justify-center text-3xl shadow-inner shrink-0">
-            {getSpeciesEmoji(pet.species)}
-          </div>
+          <SpeciesAvatar species={pet.species} size="lg" />
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-xl md:text-2xl font-bold text-slate-900">{pet.name}</h1>
@@ -174,7 +173,7 @@ export default function PetHealthPassportPage({
       ) : activeTab === 'audit' ? (
         <AuditHistoryPanel
           petId={pet.pet_id}
-          title={`Profile & Clinical Change History — ${pet.name}`}
+          title={`Profile & Clinical Change History: ${pet.name}`}
           subtitle="Chronological audit trail of profile edits, weight entries, medical records, and appointments."
         />
       ) : visibleRecords.length === 0 ? (

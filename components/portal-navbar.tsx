@@ -9,8 +9,38 @@ import { useAuth, useLogout } from '@/lib/hooks/use-auth';
 import type { AlertNotification, ReminderNotification } from '@/types';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
-import { AlertTriangle, Bell, LogOut, PawPrint, Shield } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bell,
+  Bot,
+  Building2,
+  CalendarDays,
+  ClipboardList,
+  Clock,
+  FileHeart,
+  History,
+  LayoutDashboard,
+  LogOut,
+  PawPrint,
+  ShieldAlert,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
+
+const NAV_ICON_MAP: Record<string, LucideIcon> = {
+  '/overview': LayoutDashboard,
+  '/pets': PawPrint,
+  '/appointments': CalendarDays,
+  '/assistant': Bot,
+  '/dashboard': ClipboardList,
+  '/alerts': AlertTriangle,
+  '/records': FileHeart,
+  '/schedule': Clock,
+  '/history': History,
+  '/clinics': Building2,
+  '/ai-monitoring': ShieldAlert,
+  '/audit-history': History,
+};
 
 interface NavLinkItem {
   label: string;
@@ -42,7 +72,7 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
     queryKey: ['open-alerts-bell', user?.user_id],
     queryFn: async () => {
       const res = await api.get<AlertNotification[]>('/alerts', {
-        params: { status: 'open', limit: 15 },
+        params: { status: 'unresolved', limit: 15 },
       });
       return res.data;
     },
@@ -82,12 +112,12 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
       : '/appointments';
 
   return (
-    <>
-      <header className="no-print bg-white/95 backdrop-blur-md border-b border-slate-200 px-[clamp(0.75rem,3vw,1.5rem)] py-[clamp(0.5rem,1.5vh,0.75rem)] flex items-center justify-between gap-2 sticky top-0 z-30 w-full max-w-[100vw]">
+    <header className="no-print bg-white/95 backdrop-blur-md border-b border-slate-200 sticky top-0 z-30 w-full max-w-[100vw]">
+      <div className="px-[clamp(0.75rem,3vw,1.5rem)] py-[clamp(0.375rem,1.2vh,0.625rem)] flex items-center justify-between gap-2 w-full">
         <div className="flex items-center gap-3 lg:gap-5 min-w-0">
           <Link
             href="/"
-            className="text-lg md:text-xl font-bold text-emerald-600 tracking-tight flex items-center gap-1.5 shrink-0 transition-colors duration-200 hover:text-emerald-700"
+            className="text-lg md:text-xl font-bold text-emerald-600 tracking-tight flex items-center gap-1.5 shrink-0 transition-colors duration-150 hover:text-emerald-700"
           >
             <PawPrint className="h-5 w-5 text-emerald-600 shrink-0" aria-hidden="true" />
             <span>Petta</span>
@@ -111,7 +141,7 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
                   key={item.href}
                   href={item.href}
                   className={cn(
-                    'py-1 border-b-2 transition-all hover:text-emerald-600 whitespace-nowrap',
+                    'py-1 border-b-2 transition-colors duration-150 hover:text-emerald-600 whitespace-nowrap',
                     active
                       ? 'border-emerald-600 text-emerald-600 font-semibold'
                       : 'border-transparent text-slate-600'
@@ -290,10 +320,11 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
             </div>
           )}
         </div>
-      </header>
+      </div>
 
+      {/* Mobile & Tablet sub-header navigation (sits cleanly inside sticky header, never overlapping page buttons) */}
       <nav
-        className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 grid py-1 px-1 w-full max-w-[100vw] shadow-lg"
+        className="lg:hidden border-t border-slate-100 bg-slate-50/70 grid px-1 w-full max-w-[100vw]"
         style={{ gridTemplateColumns: `repeat(${Math.max(1, navItems.length)}, minmax(0, 1fr))` }}
       >
         {navItems.map((item) => {
@@ -302,21 +333,24 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
             (item.href !== '/' &&
               item.href !== '/overview' &&
               pathname.startsWith(item.href + '/'));
+          const Icon = NAV_ICON_MAP[item.href] ?? PawPrint;
           return (
             <Link
               key={item.href}
               href={item.href}
               className={cn(
-                'flex flex-col items-center justify-center gap-0.5 text-xs font-medium min-h-[44px] px-1 py-1 border-b-2 transition-all text-center',
-                active ? 'text-emerald-600 font-bold border-emerald-600' : 'text-slate-600 border-transparent'
+                'flex flex-col items-center justify-center gap-0.5 text-xs font-medium min-h-[44px] px-1 py-1 border-b-2 transition-colors duration-150 text-center',
+                active
+                  ? 'text-emerald-700 font-semibold border-emerald-600 bg-white/80'
+                  : 'text-slate-600 border-transparent hover:text-slate-900'
               )}
             >
-              {portalTag ? <Shield className="h-4 w-4 shrink-0" /> : <PawPrint className="h-4 w-4 shrink-0" />}
+              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span className="leading-tight whitespace-nowrap">{item.shortLabel || item.label}</span>
             </Link>
           );
         })}
       </nav>
-    </>
+    </header>
   );
 }

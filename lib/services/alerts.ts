@@ -141,8 +141,12 @@ export async function listAlerts(
   }
 
   if (filters.status && filters.status !== 'all') {
-    clauses.push(`nr.review_status = ?`);
-    params.push(filters.status);
+    if (filters.status === 'unresolved') {
+      clauses.push(`nr.is_unresolved = 1`);
+    } else {
+      clauses.push(`nr.review_status = ?`);
+      params.push(filters.status);
+    }
   }
 
   if (filters.category && filters.category !== 'all') {
