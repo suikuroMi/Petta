@@ -124,6 +124,7 @@ async function persistTurnLogAndFlags(params: {
     extraction: params.extraction,
     decision: params.decision,
     snapshot: params.snapshot,
+    includeMedicalTriageFlags: false,
   });
 
   await persistChatFlagsAndAlerts(

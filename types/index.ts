@@ -128,7 +128,9 @@ export interface ClinicSlotAvailability {
 export interface Appointment {
   appt_id: number;
   pet_id: number;
+  pet_ids?: number[];
   pet_name?: string;
+  pet_names?: string[];
   pet_species?: string;
   pet_breed?: string;
   owner_id: number;
@@ -590,6 +592,13 @@ export type AiFlagSeverity = 'low' | 'medium' | 'high' | 'critical';
 
 export type AiFlagReviewStatus = 'pending' | 'confirmed' | 'dismissed' | 'resolved';
 
+export type AiFlagReviewClassification =
+  | 'confirmed_accurate'
+  | 'false_positive'
+  | 'needs_further_review'
+  | 'unverified'
+  | 'resolved';
+
 export interface AiChatFlag {
   flag_id: number;
   log_id: number;
@@ -607,6 +616,7 @@ export interface AiChatFlag {
   redacted_snippet?: string | null;
   detector_source: string;
   review_status: AiFlagReviewStatus;
+  review_classification?: AiFlagReviewClassification | null;
   detected_at: string;
   reviewed_at?: string | null;
   reviewed_by?: number | null;
@@ -624,8 +634,23 @@ export interface AiFlagReview {
   reviewer_role: 'vet' | 'staff' | 'admin';
   previous_status: AiFlagReviewStatus;
   decision_status: 'confirmed' | 'dismissed' | 'resolved';
+  review_classification?: AiFlagReviewClassification | null;
   review_notes?: string | null;
   created_at: string;
+}
+
+export interface AuditLogPaginatedResponse {
+  items: AuditLogEntry[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  summary: {
+    total: number;
+    created: number;
+    updated: number;
+    status_changed: number;
+  };
 }
 
 export interface AiMonitoringSummary {
@@ -725,11 +750,14 @@ export type AlertCategory =
   | 'clinic_update'
   | 'ai_moderation_review';
 
+export type AlertTargetRole = 'owner' | 'vet' | 'staff' | 'admin' | 'clinic';
+
 export type AlertReviewStatus = 'open' | 'acknowledged' | 'resolved';
 
 export interface AlertNotification {
   alert_id: number;
   dedupe_key?: string | null;
+  target_role?: AlertTargetRole | null;
   recipient_user_id?: number | null;
   clinic_id?: number | null;
   clinic_name?: string | null;
@@ -745,6 +773,7 @@ export interface AlertNotification {
   title: string;
   message: string;
   review_status: AlertReviewStatus;
+  is_read?: boolean;
   acknowledged_by?: number | null;
   acknowledged_by_name?: string | null;
   acknowledged_at?: string | null;
@@ -753,4 +782,53 @@ export interface AlertNotification {
   resolved_at?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface AdminOverviewStats {
+  today: string;
+  users: {
+    total: number;
+    active_users: number;
+    owners: number;
+    vets: number;
+    staff: number;
+    admins: number;
+  };
+  clinics: {
+    total: number;
+    active: number;
+    verified: number;
+    unverified: number;
+  };
+  pets: {
+    total: number;
+  };
+  appointments: {
+    total: number;
+    today: number;
+    pending: number;
+    confirmed: number;
+    completed: number;
+    cancelled: number;
+  };
+  ai_monitoring: {
+    total_flags: number;
+    critical_open: number;
+    pending_review: number;
+    resolved: number;
+  };
+  alerts: {
+    open_alerts: number;
+    critical_alerts: number;
+  };
+  clinic_activity: Array<{
+    clinic_id: number;
+    clinic_name: string;
+    location: string;
+    is_active: boolean;
+    verified: boolean;
+    appointment_count: number;
+    vet_count: number;
+    staff_count: number;
+  }>;
 }

@@ -112,19 +112,97 @@ export class AppointmentConflictError extends Error {
   }
 }
 
+export async function hydrateAppointmentsWithPets<
+  T extends { appt_id: number | string; pet_id?: number | string; pet_name?: string }
+>(db: DbExecutor, rows: T[]): Promise<Array<T & { pet_ids: number[]; pet_names: string[] }>> {
+  if (rows.length === 0) return [];
+  const apptIds = Array.from(new Set(rows.map((r) => Number(r.appt_id))));
+  const placeholders = apptIds.map(() => '?').join(', ');
+
+  const linkRows = await db.all<{
+    appt_id: number | string;
+    pet_id: number | string;
+    pet_name: string;
+  }>(
+    `SELECT ap.appt_id, ap.pet_id, p.name as pet_name
+     FROM appointment_pets ap
+     JOIN pets p ON p.pet_id = ap.pet_id
+     WHERE ap.appt_id IN (${placeholders})
+     ORDER BY ap.pet_id ASC`,
+    apptIds
+  );
+
+  const byAppt = new Map<number, Array<{ pet_id: number; pet_name: string }>>();
+  for (const link of linkRows) {
+    const aId = Number(link.appt_id);
+    const list = byAppt.get(aId) ?? [];
+    list.push({ pet_id: Number(link.pet_id), pet_name: link.pet_name });
+    byAppt.set(aId, list);
+  }
+
+  return rows.map((row) => {
+    const aId = Number(row.appt_id);
+    const linked = byAppt.get(aId);
+    const pet_ids =
+      linked && linked.length > 0
+        ? linked.map((l) => l.pet_id)
+        : row.pet_id
+        ? [Number(row.pet_id)]
+        : [];
+    const pet_names =
+      linked && linked.length > 0
+        ? linked.map((l) => l.pet_name)
+        : row.pet_name
+        ? [String(row.pet_name)]
+        : [];
+    return {
+      ...row,
+      appt_id: aId,
+      pet_id: row.pet_id ? Number(row.pet_id) : pet_ids[0] ?? 0,
+      pet_ids,
+      pet_names,
+    };
+  });
+}
+
+export function resolveNormalizedServiceType(
+  serviceType: string,
+  customServiceType?: string
+): string {
+  const trimmed = String(serviceType || '').trim();
+  if (trimmed === 'Other' && customServiceType && customServiceType.trim()) {
+    return customServiceType.trim().replace(/\s+/g, ' ');
+  }
+  return trimmed.replace(/\s+/g, ' ');
+}
+
+export function normalizePetIdsInput(input: {
+  pet_id?: number;
+  pet_ids?: number[];
+}): number[] {
+  const combined = [...(input.pet_ids ?? []), ...(input.pet_id ? [input.pet_id] : [])]
+    .map((n) => Number(n))
+    .filter((n) => Number.isInteger(n) && n > 0);
+  return Array.from(new Set(combined));
+}
+
 export function computeBookingPayloadHash(input: {
   clinic_id: number;
-  pet_id: number;
+  pet_id?: number;
+  pet_ids?: number[];
   schedule_date: string;
   service_type: string;
+  custom_service_type?: string;
   time_slot: string;
 }): string {
-  // Explicit sorted keys with trimmed normalized values for canonical hashing
+  const petIds = normalizePetIdsInput(input).sort((a, b) => a - b);
+  const service = resolveNormalizedServiceType(input.service_type, input.custom_service_type);
   const canonicalPayload = {
     clinic_id: Number(input.clinic_id),
-    pet_id: Number(input.pet_id),
+    pet_id: petIds[0] ?? Number(input.pet_id ?? 0),
+    ...(petIds.length > 1 ? { pet_ids: petIds } : {}),
     schedule_date: String(input.schedule_date).trim(),
-    service_type: String(input.service_type).trim().replace(/\s+/g, ' '),
+    service_type: service,
     time_slot: String(input.time_slot).trim(),
   };
   return crypto
@@ -174,10 +252,12 @@ const JOINED_APPOINTMENT_SELECT = `
 `;
 
 export interface CreateBookingInput {
-  pet_id: number;
+  pet_id?: number;
+  pet_ids?: number[];
   clinic_id: number;
   attending_vet_id?: number | null;
   service_type: string;
+  custom_service_type?: string;
   schedule_date: string;
   time_slot: string;
   chief_complaint?: string;
@@ -215,6 +295,15 @@ export async function createTransactionalAppointmentWithMeta(
   const db = options?.dbOverride ?? (await getDb());
   const engine: 'sqlite' | 'postgres' =
     db.engine ?? (process.env.DATABASE_URL ? 'postgres' : 'sqlite');
+
+  const petIds = normalizePetIdsInput(input);
+  if (petIds.length === 0) {
+    throw new AppointmentConflictError('Please select at least one pet', 400);
+  }
+  const effectiveServiceType = resolveNormalizedServiceType(
+    input.service_type,
+    input.custom_service_type
+  );
 
   const rawIdempotencyKey =
     options?.enableIdempotency === false ? null : input.idempotency_key?.trim() || null;
@@ -258,26 +347,47 @@ export async function createTransactionalAppointmentWithMeta(
           if (!existingAppt) {
             throw new Error('Failed to load existing idempotent appointment');
           }
-          return { appointment: existingAppt, replayed: true };
+          const [hydratedExisting] = await hydrateAppointmentsWithPets(tx, [existingAppt]);
+          return { appointment: hydratedExisting, replayed: true };
         }
       }
 
-      // 3. Revalidate pet, clinic, schedule, duplicate active pet slot, and capacity AFTER lock acquisition
-      const pet = await tx.get<{ pet_id: number; owner_id: number; name: string }>(
-        'SELECT pet_id, owner_id, name FROM pets WHERE pet_id = ?',
-        [input.pet_id]
+      // 3. Revalidate ALL selected pets (ownership + existence), clinic, schedule, duplicate active slots, and capacity AFTER lock
+      const petPlaceholders = petIds.map(() => '?').join(', ');
+      const petRows = await tx.all<{ pet_id: number | string; owner_id: number | string; name: string }>(
+        `SELECT pet_id, owner_id, name FROM pets WHERE pet_id IN (${petPlaceholders})`,
+        petIds
+      );
+      const petById = new Map(
+        petRows.map((r) => [
+          Number(r.pet_id),
+          { pet_id: Number(r.pet_id), owner_id: Number(r.owner_id), name: r.name },
+        ])
       );
 
-      if (!pet) {
-        throw new AppointmentConflictError('Selected pet was not found', 404);
-      }
+      const selectedPets = petIds.map((pid) => {
+        const found = petById.get(pid);
+        if (!found) {
+          throw new AppointmentConflictError('Selected pet was not found', 404);
+        }
+        if (actor.role === 'owner' && found.owner_id !== actor.user_id) {
+          throw new AppointmentConflictError(
+            'You can only book appointments for your own pets',
+            403
+          );
+        }
+        return found;
+      });
 
-      if (actor.role === 'owner' && Number(pet.owner_id) !== actor.user_id) {
+      const primaryPet = selectedPets[0];
+      const uniqueOwners = new Set(selectedPets.map((p) => p.owner_id));
+      if (uniqueOwners.size > 1) {
         throw new AppointmentConflictError(
-          'You can only book appointments for your own pets',
-          403
+          'All pets in a single appointment must belong to the same owner account',
+          400
         );
       }
+      const allPetNamesLabel = selectedPets.map((p) => p.name).join(', ');
 
       const clinic = await tx.get<{
         clinic_id: number;
@@ -336,17 +446,23 @@ export async function createTransactionalAppointmentWithMeta(
         );
       }
 
-      const dupRow = await tx.get<{ appt_id: number }>(
-        `SELECT appt_id FROM appointments
-         WHERE pet_id = ? AND schedule_date = ? AND time_slot = ? AND status != 'Cancelled'`,
-        [input.pet_id, input.schedule_date, input.time_slot]
-      );
-
-      if (dupRow) {
-        throw new AppointmentConflictError(
-          `${pet.name} already has an active appointment at this date and time`,
-          409
+      for (const petItem of selectedPets) {
+        const dupRow = await tx.get<{ appt_id: number }>(
+          `SELECT a.appt_id
+           FROM appointments a
+           LEFT JOIN appointment_pets ap ON ap.appt_id = a.appt_id
+           WHERE (a.pet_id = ? OR ap.pet_id = ?)
+             AND a.schedule_date = ? AND a.time_slot = ? AND a.status != 'Cancelled'
+           LIMIT 1`,
+          [petItem.pet_id, petItem.pet_id, input.schedule_date, input.time_slot]
         );
+
+        if (dupRow) {
+          throw new AppointmentConflictError(
+            `${petItem.name} already has an active appointment at this date and time`,
+            409
+          );
+        }
       }
 
       const countRow = await tx.get<{ booked_count: number | string }>(
@@ -401,7 +517,7 @@ export async function createTransactionalAppointmentWithMeta(
       }
       const dateTime = `${input.schedule_date}T${input.time_slot}:00`;
 
-      // 4. Insert with all-NULL or all-NOT-NULL idempotency triplet
+      // 4. Insert primary appointment + appointment_pets rows
       const res = await tx.run(
         `INSERT INTO appointments (
           pet_id, owner_id, clinic_id, attending_vet_id, service_type,
@@ -409,11 +525,11 @@ export async function createTransactionalAppointmentWithMeta(
           booked_by_user_id, idempotency_key, idempotency_payload_hash
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          input.pet_id,
-          pet.owner_id,
+          primaryPet.pet_id,
+          primaryPet.owner_id,
           input.clinic_id,
           attendingVetId,
-          input.service_type,
+          effectiveServiceType,
           input.schedule_date,
           input.time_slot,
           dateTime,
@@ -427,6 +543,17 @@ export async function createTransactionalAppointmentWithMeta(
 
       const apptId = res.lastInsertRowid;
 
+      for (const petItem of selectedPets) {
+        await tx.run(
+          `INSERT INTO appointment_pets (appt_id, pet_id)
+           SELECT ?, ?
+           WHERE NOT EXISTS (
+             SELECT 1 FROM appointment_pets WHERE appt_id = ? AND pet_id = ?
+           )`,
+          [apptId, petItem.pet_id, apptId, petItem.pet_id]
+        );
+      }
+
       // 5. Optional test seam for verifying full atomic rollback after appointment row insert
       if (options?.onAfterAppointmentInsertHook) {
         await options.onAfterAppointmentInsertHook(tx, apptId);
@@ -436,13 +563,13 @@ export async function createTransactionalAppointmentWithMeta(
         `INSERT INTO notifications (user_id, pet_id, appt_id, type, title, message, due_date)
          VALUES (?, ?, ?, 'appointment', ?, ?, ?)`,
         [
-          pet.owner_id,
-          pet.pet_id,
+          primaryPet.owner_id,
+          primaryPet.pet_id,
           apptId,
           initialStatus === 'Confirmed'
-            ? `Appointment Confirmed — ${pet.name}`
-            : `Appointment Request Submitted — ${pet.name}`,
-          `${input.service_type} at ${clinic.clinic_name} on ${input.schedule_date} at ${formatTime12h(input.time_slot)}.`,
+            ? `Appointment Confirmed — ${allPetNamesLabel}`
+            : `Appointment Request Submitted — ${allPetNamesLabel}`,
+          `${effectiveServiceType} at ${clinic.clinic_name} on ${input.schedule_date} at ${formatTime12h(input.time_slot)}.`,
           input.schedule_date,
         ]
       );
@@ -450,14 +577,15 @@ export async function createTransactionalAppointmentWithMeta(
       if (initialStatus === 'Pending') {
         await createAlertNotification(tx, {
           dedupeKey: `appt-pending:${apptId}`,
+          targetRole: 'clinic',
           clinicId: input.clinic_id,
-          petId: pet.pet_id,
+          petId: primaryPet.pet_id,
           apptId,
           assignedUserId: attendingVetId,
           category: 'pending_appointment',
           severity: 'medium',
-          title: `Pending Appointment Request — ${pet.name}`,
-          message: `${input.service_type} requested for ${input.schedule_date} at ${formatTime12h(input.time_slot)}.`,
+          title: `Pending Appointment Request — ${allPetNamesLabel}`,
+          message: `${effectiveServiceType} requested for ${input.schedule_date} at ${formatTime12h(input.time_slot)}.`,
         });
       }
 
@@ -466,24 +594,27 @@ export async function createTransactionalAppointmentWithMeta(
         recordId: apptId,
         action: 'appointment_created',
         newValue: {
-          pet_id: input.pet_id,
+          pet_id: primaryPet.pet_id,
+          pet_ids: selectedPets.map((p) => p.pet_id),
+          pet_names: selectedPets.map((p) => p.name),
           clinic_id: input.clinic_id,
           attending_vet_id: attendingVetId,
-          service_type: input.service_type,
+          service_type: effectiveServiceType,
           schedule_date: input.schedule_date,
           time_slot: input.time_slot,
           status: initialStatus,
         },
         actor,
         clinicId: input.clinic_id,
-        petId: input.pet_id,
+        petId: primaryPet.pet_id,
       });
 
       const created = await tx.get<Appointment>(JOINED_APPOINTMENT_SELECT, [apptId]);
       if (!created) {
         throw new Error('Failed to load created appointment');
       }
-      return { appointment: created, replayed: false };
+      const [hydratedCreated] = await hydrateAppointmentsWithPets(tx, [created]);
+      return { appointment: hydratedCreated, replayed: false };
     });
   } catch (err) {
     // Handle cross-(clinic,date) concurrent duplicate-idempotency-key race cleanly after tx rollback
@@ -509,7 +640,8 @@ export async function createTransactionalAppointmentWithMeta(
           Number(winner.appt_id),
         ]);
         if (existingAppt) {
-          return { appointment: existingAppt, replayed: true };
+          const [hydratedExisting] = await hydrateAppointmentsWithPets(db, [existingAppt]);
+          return { appointment: hydratedExisting, replayed: true };
         }
       }
     }
@@ -637,17 +769,35 @@ export async function rescheduleTransactionalAppointment(
       );
     }
 
-    const dupRow = await tx.get<{ appt_id: number }>(
-      `SELECT appt_id FROM appointments
-       WHERE pet_id = ? AND schedule_date = ? AND time_slot = ?
-         AND status != 'Cancelled' AND appt_id != ?`,
-      [existing.pet_id, input.schedule_date, input.time_slot, apptId]
+    const linkedPets = await tx.all<{ pet_id: number | string; name: string }>(
+      `SELECT ap.pet_id, p.name
+       FROM appointment_pets ap
+       JOIN pets p ON p.pet_id = ap.pet_id
+       WHERE ap.appt_id = ?`,
+      [apptId]
     );
-    if (dupRow) {
-      throw new AppointmentConflictError(
-        `${existing.pet_name} already has an active appointment at this date and time`,
-        409
+    const petsToCheck =
+      linkedPets.length > 0
+        ? linkedPets.map((lp) => ({ pet_id: Number(lp.pet_id), name: lp.name }))
+        : [{ pet_id: existing.pet_id, name: existing.pet_name }];
+
+    for (const petItem of petsToCheck) {
+      const dupRow = await tx.get<{ appt_id: number }>(
+        `SELECT a.appt_id
+         FROM appointments a
+         LEFT JOIN appointment_pets ap ON ap.appt_id = a.appt_id
+         WHERE (a.pet_id = ? OR ap.pet_id = ?)
+           AND a.schedule_date = ? AND a.time_slot = ?
+           AND a.status != 'Cancelled' AND a.appt_id != ?
+         LIMIT 1`,
+        [petItem.pet_id, petItem.pet_id, input.schedule_date, input.time_slot, apptId]
       );
+      if (dupRow) {
+        throw new AppointmentConflictError(
+          `${petItem.name} already has an active appointment at this date and time`,
+          409
+        );
+      }
     }
 
     const countRow = await tx.get<{ booked_count: number | string }>(
@@ -715,6 +865,7 @@ export async function rescheduleTransactionalAppointment(
     if (!updated) {
       throw new Error('Failed to load rescheduled appointment');
     }
-    return updated;
+    const [hydratedUpdated] = await hydrateAppointmentsWithPets(tx, [updated]);
+    return hydratedUpdated;
   });
 }

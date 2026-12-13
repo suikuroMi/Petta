@@ -1,6 +1,6 @@
 'use client';
 
-import { PortalNavbar } from '@/components/portal-navbar';
+import { PortalShell } from '@/components/portal-shell';
 import { AuthGuard } from '@/components/auth-guard';
 
 const ADMIN_NAV = [
@@ -12,11 +12,8 @@ const ADMIN_NAV = [
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="min-h-[100dvh] w-full max-w-[100vw] overflow-x-hidden flex flex-col bg-slate-50 text-slate-900">
-      <PortalNavbar portalTag="ADMIN PORTAL" navItems={ADMIN_NAV} />
-      <main className="flex-1 pb-8 w-full max-w-[100vw] overflow-x-hidden">
-        <AuthGuard allowedRoles={['admin']}>{children}</AuthGuard>
-      </main>
-    </div>
+    <PortalShell portalTag="ADMIN PORTAL" navItems={ADMIN_NAV}>
+      <AuthGuard allowedRoles={['admin']}>{children}</AuthGuard>
+    </PortalShell>
   );
 }

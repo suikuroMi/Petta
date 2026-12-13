@@ -11,6 +11,7 @@ import type { User } from '@/types';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 import { FieldError, FieldLabel, fieldErrorClass } from '@/components/ui/field-label';
 import { AlertCircle, ArrowLeft, PawPrint } from 'lucide-react';
 
@@ -103,10 +104,10 @@ function LoginContent() {
                 <FieldLabel required htmlFor="password">
                   Password
                 </FieldLabel>
-                <Input
+                <PasswordInput
                   id="password"
-                  type="password"
                   placeholder="••••••••"
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className={`h-11 sm:h-10 ${fieldErrorClass(Boolean(fieldErrors.password))}`}

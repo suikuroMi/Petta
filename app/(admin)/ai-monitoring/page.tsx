@@ -8,6 +8,7 @@ import { aiFlagReviewSchema, extractZodFieldErrors } from '@/lib/validations';
 import type {
   AiChatFlag,
   AiFlagCategory,
+  AiFlagReviewClassification,
   AiFlagSeverity,
   AiMonitoringSummary,
   Clinic,
@@ -15,6 +16,8 @@ import type {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { CsvExportButton, DataTablePagination } from '@/components/ui/data-table-controls';
+import { downloadCsv } from '@/lib/export-csv';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import {
@@ -51,6 +54,9 @@ interface RevealedContextPayload {
   category: AiFlagCategory;
   severity: AiFlagSeverity;
   audit_logged: true;
+  full_transcript_blocked: true;
+  evidence_available: boolean;
+  redacted_excerpt: string | null;
   turns: Array<{
     log_id: number;
     is_flagged_turn: boolean;
@@ -61,6 +67,14 @@ interface RevealedContextPayload {
     created_at: string;
   }>;
 }
+
+const CLASSIFICATION_LABELS: Record<AiFlagReviewClassification, string> = {
+  confirmed_accurate: 'Confirmed Accurate',
+  false_positive: 'False Positive',
+  needs_further_review: 'Needs Further Review',
+  unverified: 'Unverified',
+  resolved: 'Resolved',
+};
 
 const CATEGORY_LABELS: Record<AiFlagCategory, string> = {
   critical: 'Critical Emergency',
@@ -90,6 +104,8 @@ export default function AdminAiMonitoringPage() {
   const [reviewStatusFilter, setReviewStatusFilter] = useState('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   // Audited Context Reveal State
   const [contextTarget, setContextTarget] = useState<AiChatFlag | null>(null);
@@ -100,9 +116,8 @@ export default function AdminAiMonitoringPage() {
 
   // Human Review Modal State
   const [reviewTarget, setReviewTarget] = useState<AiChatFlag | null>(null);
-  const [decisionStatus, setDecisionStatus] = useState<'confirmed' | 'dismissed' | 'resolved'>(
-    'confirmed'
-  );
+  const [reviewClassification, setReviewClassification] =
+    useState<AiFlagReviewClassification>('confirmed_accurate');
   const [reviewNotes, setReviewNotes] = useState('');
   const [reviewFieldErrors, setReviewFieldErrors] = useState<Record<string, string>>({});
   const [reviewServerError, setReviewServerError] = useState<string | null>(null);
@@ -143,7 +158,7 @@ export default function AdminAiMonitoringPage() {
       if (!reviewTarget) return;
       return (
         await api.patch<AiChatFlag>(`/ai-flags/${reviewTarget.flag_id}/review`, {
-          decision_status: decisionStatus,
+          review_classification: reviewClassification,
           review_notes: reviewNotes.trim() || undefined,
         })
       ).data;
@@ -153,8 +168,11 @@ export default function AdminAiMonitoringPage() {
       setReviewNotes('');
       setReviewFieldErrors({});
       setReviewServerError(null);
+      const classLabel = updated?.review_classification
+        ? CLASSIFICATION_LABELS[updated.review_classification]
+        : updated?.review_status;
       setSuccessMsg(
-        `Flag #${updated?.flag_id} marked as ${updated?.review_status}. Human review history preserved.`
+        `Flag #${updated?.flag_id} classified as ${classLabel} (${updated?.review_status}). Human review history preserved.`
       );
       queryClient.invalidateQueries({ queryKey: ['admin-ai-flags'] });
       queryClient.invalidateQueries({ queryKey: ['alerts'] });
@@ -190,7 +208,7 @@ export default function AdminAiMonitoringPage() {
     setReviewFieldErrors({});
     setReviewServerError(null);
     const parsed = aiFlagReviewSchema.safeParse({
-      decision_status: decisionStatus,
+      review_classification: reviewClassification,
       review_notes: reviewNotes.trim() || undefined,
     });
     if (!parsed.success) {
@@ -274,8 +292,25 @@ export default function AdminAiMonitoringPage() {
 
       {/* 5 Required Filters */}
       <Card>
-        <CardHeader className="pb-3">
+        <CardHeader className="pb-3 flex flex-row items-center justify-between gap-2">
           <CardTitle className="text-sm">Filter Flagged Events</CardTitle>
+          <CsvExportButton
+            disabled={flags.length === 0}
+            label="Export Flag Metadata CSV"
+            onClick={() =>
+              downloadCsv('petta-ai-flags-metadata', flags, [
+                { header: 'Flag ID', accessor: (f) => f.flag_id },
+                { header: 'Category', accessor: (f) => CATEGORY_LABELS[f.category] },
+                { header: 'Severity', accessor: (f) => f.severity },
+                { header: 'Confidence', accessor: (f) => `${Math.round(f.confidence_score * 100)}%` },
+                { header: 'Review Status', accessor: (f) => f.review_status },
+                { header: 'Explanation', accessor: (f) => f.explanation },
+                { header: 'Clinic', accessor: (f) => f.clinic_name || '' },
+                { header: 'Pet', accessor: (f) => f.pet_name || '' },
+                { header: 'Detected At', accessor: (f) => f.detected_at },
+              ])
+            }
+          />
         </CardHeader>
         <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
           <Select value={categoryFilter} onValueChange={setCategoryFilter}>
@@ -361,7 +396,7 @@ export default function AdminAiMonitoringPage() {
         </Card>
       ) : (
         <div className="space-y-3">
-          {flags.map((flag) => {
+          {flags.slice((page - 1) * pageSize, page * pageSize).map((flag) => {
             const gKey = `${flag.session_id || flag.pet_name || flag.owner_user_id}:${flag.category}`;
             const repeatCount = groupKeyCounts.get(gKey) ?? 1;
             const isRepeat = seenGroupKeys.has(gKey);
@@ -415,6 +450,11 @@ export default function AdminAiMonitoringPage() {
                   >
                     {flag.review_status}
                   </span>
+                  {flag.review_classification && (
+                    <Badge variant="outline" className="text-[10px] bg-white text-slate-700">
+                      {CLASSIFICATION_LABELS[flag.review_classification]}
+                    </Badge>
+                  )}
                 </div>
 
                 <span className="text-[11px] font-mono text-slate-400">
@@ -425,10 +465,9 @@ export default function AdminAiMonitoringPage() {
               <div className="text-xs text-slate-800 space-y-1">
                 <p className="font-semibold">{flag.explanation}</p>
                 <p className="text-[11px] text-slate-500">
-                  {flag.owner_ref}
+                  {flag.owner_ref || `Owner #${flag.owner_user_id}`}
                   {flag.pet_name ? ` • Pet: ${flag.pet_name}` : ''}
                   {flag.clinic_name ? ` • Clinic: ${flag.clinic_name}` : ''}
-                  {flag.session_id ? ` • Conv: ${flag.session_id.slice(0, 8)}…` : ''}
                   {` • Msg #${flag.log_id}`}
                 </p>
                 {flag.redacted_snippet && (
@@ -443,8 +482,13 @@ export default function AdminAiMonitoringPage() {
                   <p className="font-bold text-slate-700">Human Review History</p>
                   {flag.reviews.map((rev) => (
                     <p key={rev.review_id} className="text-slate-600">
-                      <span className="font-semibold uppercase">{rev.decision_status}</span> by{' '}
-                      {rev.reviewer_name} ({rev.reviewer_role}) •{' '}
+                      <span className="font-semibold uppercase">
+                        {rev.review_classification
+                          ? CLASSIFICATION_LABELS[rev.review_classification]
+                          : rev.decision_status}
+                      </span>{' '}
+                      by {rev.reviewer_name} ({rev.reviewer_role}) •{' '}
+                      {format(new Date(rev.created_at), 'MMM d, yyyy h:mm a')} •{' '}
                       {rev.review_notes || 'No notes'}
                     </p>
                   ))}
@@ -462,13 +506,13 @@ export default function AdminAiMonitoringPage() {
                     setRevealReason('');
                   }}
                 >
-                  <Eye className="h-3.5 w-3.5" /> Inspect Context (Audited)
+                  <Eye className="h-3.5 w-3.5" /> View Minimum Redacted Evidence
                 </Button>
                 <Button
                   size="sm"
                   onClick={() => {
                     setReviewTarget(flag);
-                    setDecisionStatus('confirmed');
+                    setReviewClassification(flag.review_classification ?? 'confirmed_accurate');
                     setReviewNotes('');
                     setReviewFieldErrors({});
                     setReviewServerError(null);
@@ -480,6 +524,13 @@ export default function AdminAiMonitoringPage() {
             </Card>
             );
           })}
+          <DataTablePagination
+            totalItems={flags.length}
+            page={page}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+          />
         </div>
       )}
 
@@ -495,13 +546,14 @@ export default function AdminAiMonitoringPage() {
       >
         <DialogContent className="w-[min(calc(100vw-2rem),38rem)] max-h-[85dvh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Audited Flagged Context — Flag #{contextTarget?.flag_id}</DialogTitle>
+            <DialogTitle>Minimum Redacted Evidence — Flag #{contextTarget?.flag_id}</DialogTitle>
           </DialogHeader>
 
           <div className="space-y-3 text-xs">
             <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px]">
-              Viewing full message context records a permanent <code>chat_context_access</code>{' '}
-              entry in the system audit trail.
+              <strong>Privacy Protection Enforced:</strong> Full private conversation transcripts are
+              blocked. Only the minimum PII-redacted flagged excerpt is returned, and access is
+              permanently audited.
             </div>
 
             {revealError && (
@@ -561,33 +613,37 @@ export default function AdminAiMonitoringPage() {
               </div>
             ) : (
               <div className="space-y-2.5">
-                <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200">
-                  Access Logged to Audit Trail
-                </Badge>
-                {revealedContext.turns.map((turn) => (
-                  <div
-                    key={turn.log_id}
-                    className={cn(
-                      'p-3 rounded-lg border space-y-1.5',
-                      turn.is_flagged_turn
-                        ? 'border-red-300 bg-red-50/40'
-                        : 'border-slate-200 bg-slate-50'
-                    )}
-                  >
-                    <div className="flex items-center justify-between text-[10px] font-mono text-slate-500">
-                      <span>
-                        Turn #{turn.log_id} {turn.is_flagged_turn ? '• FLAGGED MESSAGE' : ''}
-                      </span>
-                      <span>{turn.clinical_urgency}</span>
-                    </div>
-                    <p className="text-slate-800">
-                      <strong>Owner:</strong> {turn.user_prompt || '[None]'}
-                    </p>
-                    <p className="text-slate-600">
-                      <strong>AI Reply:</strong> {turn.ai_response || '[None]'}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200">
+                    Access Audited
+                  </Badge>
+                  {revealedContext.full_transcript_blocked && (
+                    <Badge variant="outline" className="bg-slate-100 text-slate-700 border-slate-200">
+                      Full Transcript Blocked
+                    </Badge>
+                  )}
+                </div>
+
+                {!revealedContext.evidence_available || !revealedContext.redacted_excerpt ? (
+                  <div className="p-3 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 space-y-1">
+                    <p className="font-bold">No Flagged Message Excerpt Available</p>
+                    <p className="text-[11px]">
+                      The underlying message was redacted, erased by the user, or has insufficient
+                      evidence. Classify this flag as <strong>Unverified</strong> rather than
+                      assuming accuracy.
                     </p>
                   </div>
-                ))}
+                ) : (
+                  <div className="p-3 rounded-lg border border-red-200 bg-red-50/40 space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] font-mono text-slate-500">
+                      <span>MINIMUM REDACTED EXCERPT</span>
+                      <span>Flag #{revealedContext.flag_id}</span>
+                    </div>
+                    <p className="text-slate-800 font-mono text-[11px] break-words">
+                      {revealedContext.redacted_excerpt}
+                    </p>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -610,28 +666,46 @@ export default function AdminAiMonitoringPage() {
 
           <form onSubmit={handleReviewSubmit} noValidate className="space-y-3.5 text-xs">
             <div className="space-y-1">
-              <FieldLabel required>Human Review Decision</FieldLabel>
+              <FieldLabel required>Review Classification</FieldLabel>
               <Select
-                value={decisionStatus}
+                value={reviewClassification}
                 onValueChange={(v) =>
-                  setDecisionStatus(v as 'confirmed' | 'dismissed' | 'resolved')
+                  setReviewClassification(v as AiFlagReviewClassification)
                 }
               >
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="confirmed">Confirmed (Valid Concern)</SelectItem>
-                  <SelectItem value="resolved">Resolved (Action Completed)</SelectItem>
-                  <SelectItem value="dismissed">Dismissed (False Positive)</SelectItem>
+                  <SelectItem value="confirmed_accurate">
+                    Confirmed Accurate — AI detected a genuine issue
+                  </SelectItem>
+                  <SelectItem value="false_positive">
+                    False Positive — AI incorrectly flagged content
+                  </SelectItem>
+                  <SelectItem value="needs_further_review">
+                    Needs Further Review — Requires additional assessment
+                  </SelectItem>
+                  <SelectItem value="unverified">
+                    Unverified — Insufficient evidence available
+                  </SelectItem>
+                  <SelectItem value="resolved">
+                    Resolved — Review process complete
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
             <div className="space-y-1">
               <FieldLabel
-                required={decisionStatus === 'dismissed' || decisionStatus === 'resolved'}
-                optional={decisionStatus === 'confirmed'}
+                required={
+                  reviewClassification === 'false_positive' ||
+                  reviewClassification === 'resolved'
+                }
+                optional={
+                  reviewClassification !== 'false_positive' &&
+                  reviewClassification !== 'resolved'
+                }
                 htmlFor="ai-review-notes"
               >
                 Reviewer Notes

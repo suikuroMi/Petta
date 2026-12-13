@@ -171,25 +171,51 @@ export const healthRecordSchema = z
     }
   });
 
-export const appointmentBookingSchema = z.object({
-  pet_id: z.coerce.number().int().positive('Please select a pet'),
-  clinic_id: z.coerce.number().int().positive('Please select a clinic'),
-  attending_vet_id: z.coerce.number().int().positive().optional().nullable(),
-  service_type: z.string().trim().min(1, 'Please select a service'),
-  schedule_date: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Valid date (YYYY-MM-DD) is required'),
-  time_slot: z
-    .string()
-    .regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Valid time slot (HH:MM) is required'),
-  chief_complaint: z.string().trim().max(1000).optional(),
-  idempotency_key: z
-    .string()
-    .trim()
-    .min(8, 'Idempotency key must be at least 8 characters')
-    .max(128, 'Idempotency key must be at most 128 characters')
-    .optional(),
-});
+export const appointmentBookingSchema = z
+  .object({
+    pet_id: z.coerce.number().int().positive().optional(),
+    pet_ids: z
+      .array(z.coerce.number().int().positive())
+      .max(10, 'You can select up to 10 pets per appointment')
+      .optional(),
+    clinic_id: z.coerce.number().int().positive('Please select a clinic'),
+    attending_vet_id: z.coerce.number().int().positive().optional().nullable(),
+    service_type: z.string().trim().min(1, 'Please select a service type'),
+    custom_service_type: z.string().trim().max(120).optional(),
+    schedule_date: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Valid date (YYYY-MM-DD) is required'),
+    time_slot: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Valid time slot (HH:MM) is required'),
+    chief_complaint: z.string().trim().max(1000).optional(),
+    idempotency_key: z
+      .string()
+      .trim()
+      .min(8, 'Idempotency key must be at least 8 characters')
+      .max(128, 'Idempotency key must be at most 128 characters')
+      .optional(),
+  })
+  .superRefine((data, ctx) => {
+    const resolvedPets = [
+      ...(data.pet_ids ?? []),
+      ...(data.pet_id ? [data.pet_id] : []),
+    ];
+    if (resolvedPets.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Please select at least one pet',
+        path: ['pet_ids'],
+      });
+    }
+    if (data.service_type === 'Other' && (!data.custom_service_type || !data.custom_service_type.trim())) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Please specify the custom service name when selecting Other',
+        path: ['custom_service_type'],
+      });
+    }
+  });
 
 export const appointmentRescheduleSchema = z.object({
   schedule_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Valid date is required'),
@@ -325,14 +351,33 @@ export const adminAssignPersonnelSchema = z.object({
 
 export const aiFlagReviewSchema = z
   .object({
-    decision_status: z.enum(['confirmed', 'dismissed', 'resolved']),
+    decision_status: z.enum(['confirmed', 'dismissed', 'resolved']).optional(),
+    review_classification: z
+      .enum([
+        'confirmed_accurate',
+        'false_positive',
+        'needs_further_review',
+        'unverified',
+        'resolved',
+      ])
+      .optional(),
     review_notes: z.string().trim().max(1000).optional(),
   })
   .superRefine((data, ctx) => {
-    if (
-      (data.decision_status === 'dismissed' || data.decision_status === 'resolved') &&
-      (!data.review_notes || data.review_notes.trim().length < 3)
-    ) {
+    if (!data.review_classification && !data.decision_status) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Please select a review decision or classification',
+        path: ['review_classification'],
+      });
+      return;
+    }
+    const requiresNotes =
+      data.decision_status === 'dismissed' ||
+      data.decision_status === 'resolved' ||
+      data.review_classification === 'false_positive' ||
+      data.review_classification === 'resolved';
+    if (requiresNotes && (!data.review_notes || data.review_notes.trim().length < 3)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: 'Please provide brief review notes (at least 3 characters)',
@@ -342,7 +387,7 @@ export const aiFlagReviewSchema = z
   });
 
 export const alertActionSchema = z.object({
-  action: z.enum(['acknowledge', 'resolve']),
+  action: z.enum(['read', 'acknowledge', 'dismiss', 'resolve']),
 });
 
 export function extractZodFieldErrors(error: z.ZodError): Record<string, string> {

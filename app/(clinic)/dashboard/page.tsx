@@ -25,9 +25,17 @@ import { AppointmentStatusBadge } from '@/components/status-badge';
 import { AppointmentCalendarView } from '@/components/appointment-calendar-view';
 import { AppendRecordModal } from '@/components/append-record-modal';
 import { DatePickerTime } from '@/components/date-picker-time';
+import { PetMultiSelect, formatAppointmentPetNames } from '@/components/pet-multi-select';
+import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { CsvExportButton } from '@/components/ui/data-table-controls';
+import { useToast } from '@/components/ui/toast-provider';
+import { downloadCsv } from '@/lib/export-csv';
+import { APPOINTMENT_SERVICE_TYPES, CLINIC_SERVICE_PRESETS } from '@/lib/constants/veterinary-catalog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { FieldError, FieldLabel, fieldErrorClass } from '@/components/ui/field-label';
+import { Textarea } from '@/components/ui/textarea';
+import { FieldError, FieldLabel } from '@/components/ui/field-label';
 import {
   Dialog,
   DialogContent,
@@ -61,16 +69,19 @@ interface ClinicQueuePayload {
 
 export default function ClinicDashboard() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const { data: user } = useAuth();
   const todayStr = format(new Date(), 'yyyy-MM-dd');
 
   const [dateFilter, setDateFilter] = useState<string>(todayStr);
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [vetFilter, setVetFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
   const [calendarMonth, setCalendarMonth] = useState<Date>(startOfMonth(new Date()));
   const [adminClinicFilter, setAdminClinicFilter] = useState<string>('all');
   const [actionError, setActionError] = useState<string | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<Appointment | null>(null);
 
   // Append Record modal state
   const [recordModalOpen, setRecordModalOpen] = useState(false);
@@ -80,8 +91,10 @@ export default function ClinicDashboard() {
 
   // Walk-in Booking modal state
   const [walkinOpen, setWalkinOpen] = useState(false);
-  const [walkinPetId, setWalkinPetId] = useState('');
-  const [walkinService, setWalkinService] = useState('General Clinical Checkup');
+  const [walkinPetIds, setWalkinPetIds] = useState<number[]>([]);
+  const [walkinVetId, setWalkinVetId] = useState('');
+  const [walkinService, setWalkinService] = useState('General Checkup');
+  const [walkinCustomService, setWalkinCustomService] = useState('');
   const [walkinDateObj, setWalkinDateObj] = useState<Date | undefined>(new Date());
   const [walkinDateStr, setWalkinDateStr] = useState(todayStr);
   const [walkinTime, setWalkinTime] = useState('');
@@ -106,11 +119,19 @@ export default function ClinicDashboard() {
   const { data: clinicsList = [] } = useQuery<Clinic[]>({
     queryKey: ['admin-dashboard-clinics'],
     queryFn: async () => (await api.get<Clinic[]>('/clinics')).data,
-    enabled: Boolean(isAdmin),
   });
 
   const { data, isLoading } = useQuery<ClinicQueuePayload>({
-    queryKey: ['clinic-appointments', viewMode, monthStr, dateFilter, statusFilter, searchQuery, adminClinicFilter],
+    queryKey: [
+      'clinic-appointments',
+      viewMode,
+      monthStr,
+      dateFilter,
+      statusFilter,
+      vetFilter,
+      searchQuery,
+      adminClinicFilter,
+    ],
     queryFn: async () => {
       const res = await api.get<ClinicQueuePayload>('/clinic/appointments', {
         params: {
@@ -118,6 +139,7 @@ export default function ClinicDashboard() {
             ? { month: monthStr }
             : { date: dateFilter || 'all' }),
           ...(isAdmin && adminClinicFilter !== 'all' ? { clinic_id: Number(adminClinicFilter) } : {}),
+          ...(vetFilter !== 'all' ? { vet_id: vetFilter } : {}),
           status: statusFilter,
           q: searchQuery || undefined,
         },
@@ -195,11 +217,14 @@ export default function ClinicDashboard() {
     }) => {
       return (await api.patch(`/appointments/${appt_id}/status`, { status })).data;
     },
-    onSuccess: () => {
+    onSuccess: (_data, vars) => {
       setActionError(null);
+      setCancelTarget(null);
+      toast({ variant: 'success', title: `Appointment updated to ${vars.status}` });
       queryClient.invalidateQueries({ queryKey: ['clinic-appointments'] });
     },
     onError: (err) => {
+      setCancelTarget(null);
       setActionError(getApiErrorMessage(err, 'Could not update queue state'));
     },
   });
@@ -208,9 +233,13 @@ export default function ClinicDashboard() {
     mutationFn: async () => {
       return (
         await api.post('/appointments', {
-          pet_id: Number(walkinPetId),
+          pet_id: walkinPetIds[0],
+          pet_ids: walkinPetIds,
           clinic_id: clinicId,
+          attending_vet_id: walkinVetId ? Number(walkinVetId) : undefined,
           service_type: walkinService,
+          custom_service_type:
+            walkinService === 'Other' ? walkinCustomService.trim() : undefined,
           schedule_date: walkinDateStr,
           time_slot: walkinTime,
           chief_complaint: walkinNotes || 'Walk-in clinic visit',
@@ -222,6 +251,8 @@ export default function ClinicDashboard() {
       setWalkinOpen(false);
       setWalkinTime('');
       setWalkinNotes('');
+      setWalkinCustomService('');
+      toast({ variant: 'success', title: 'Walk-in appointment confirmed' });
       queryClient.invalidateQueries({ queryKey: ['clinic-appointments'] });
     },
     onError: (err) => {
@@ -313,9 +344,9 @@ export default function ClinicDashboard() {
               <p className="text-red-800">{criticalOrHighAlerts[0].title}</p>
             </div>
           </div>
-          <Link href={isAdmin ? '/ai-monitoring' : '/alerts'} className="shrink-0">
+          <Link href="/alerts" className="shrink-0">
             <Button size="sm" variant="destructive">
-              {isAdmin ? 'Review AI Monitoring Alerts →' : 'Review Urgent Alerts →'}
+              Review Clinic Alerts →
             </Button>
           </Link>
         </div>
@@ -447,7 +478,7 @@ export default function ClinicDashboard() {
           )}
 
           <Select value={statusFilter} onValueChange={setStatusFilter}>
-            <SelectTrigger className="w-36 h-9 text-xs bg-white">
+            <SelectTrigger className="w-36 h-11 lg:h-9 text-xs bg-white">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -461,13 +492,47 @@ export default function ClinicDashboard() {
             </SelectContent>
           </Select>
 
+          {clinicVets.length > 0 && (
+            <Select value={vetFilter} onValueChange={setVetFilter}>
+              <SelectTrigger className="w-40 h-11 lg:h-9 text-xs bg-white">
+                <SelectValue placeholder="All Doctors" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Veterinarians</SelectItem>
+                <SelectItem value="unassigned">Unassigned Vet</SelectItem>
+                {clinicVets.map((v) => (
+                  <SelectItem key={v.user_id} value={String(v.user_id)}>
+                    {v.full_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+
+          <CsvExportButton
+            disabled={appointments.length === 0}
+            onClick={() =>
+              downloadCsv(`clinic-queue-${dateFilter}`, appointments, [
+                { header: 'Appt ID', accessor: (a) => a.appt_id },
+                { header: 'Date', accessor: (a) => a.schedule_date },
+                { header: 'Time', accessor: (a) => a.time_slot },
+                { header: 'Pet', accessor: (a) => a.pet_name || `#${a.pet_id}` },
+                { header: 'Owner', accessor: (a) => a.owner_name || '' },
+                { header: 'Service', accessor: (a) => a.service_type },
+                { header: 'Attending Vet', accessor: (a) => a.vet_name || 'Unassigned' },
+                { header: 'Status', accessor: (a) => a.status },
+              ])
+            }
+          />
+
           <Button
             size="sm"
             variant="outline"
             onClick={() => {
               setActionError(null);
               setWalkinErrors({});
-              if (!walkinPetId && allPets[0]) setWalkinPetId(String(allPets[0].pet_id));
+              if (walkinPetIds.length === 0 && allPets[0]) setWalkinPetIds([allPets[0].pet_id]);
+              if (!walkinVetId && user?.role === 'vet') setWalkinVetId(String(user.user_id));
               setWalkinOpen(true);
             }}
           >
@@ -544,9 +609,7 @@ export default function ClinicDashboard() {
             setRescheduleDateStr('');
             setRescheduleTime('');
           }}
-          onCancel={(appt) =>
-            updateStatusMutation.mutate({ appt_id: appt.appt_id, status: 'Cancelled' })
-          }
+          onCancel={(appt) => setCancelTarget(appt)}
         />
       ) : appointments.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2">
@@ -577,7 +640,7 @@ export default function ClinicDashboard() {
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-sm font-bold text-slate-900">
-                      {appt.pet_name} ({appt.pet_breed})
+                      {formatAppointmentPetNames(appt)} ({appt.pet_breed})
                     </span>
                     <AppointmentStatusBadge status={appt.status} />
                   </div>
@@ -657,12 +720,7 @@ export default function ClinicDashboard() {
                       size="sm"
                       variant="outline"
                       className="text-red-600 border-red-200 hover:bg-red-50"
-                      onClick={() =>
-                        updateStatusMutation.mutate({
-                          appt_id: appt.appt_id,
-                          status: 'Cancelled',
-                        })
-                      }
+                      onClick={() => setCancelTarget(appt)}
                     >
                       Reject
                     </Button>
@@ -762,60 +820,104 @@ export default function ClinicDashboard() {
           </DialogHeader>
           <div className="space-y-4 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <FieldLabel required>Patient</FieldLabel>
-                <Select
-                  value={walkinPetId}
-                  onValueChange={(v) => {
-                    setWalkinPetId(v);
-                    setWalkinErrors((prev) => ({ ...prev, pet_id: '' }));
+              <div className="space-y-1 sm:col-span-2">
+                <FieldLabel required>Patient(s)</FieldLabel>
+                <PetMultiSelect
+                  pets={allPets}
+                  selectedPetIds={walkinPetIds}
+                  onChange={(ids) => {
+                    setWalkinPetIds(ids);
+                    setWalkinErrors((prev) => ({ ...prev, pet_id: '', pet_ids: '' }));
                   }}
-                >
-                  <SelectTrigger className={fieldErrorClass(Boolean(walkinErrors.pet_id))}>
-                    <SelectValue placeholder="Choose patient" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {allPets.map((p) => (
-                      <SelectItem key={p.pet_id} value={String(p.pet_id)}>
-                        #{p.pet_id} {p.name} ({p.owner_name})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <FieldError message={walkinErrors.pet_id} />
+                  placeholder="Select one or more patients..."
+                  showOwnerSubLabel
+                  invalid={Boolean(walkinErrors.pet_id || walkinErrors.pet_ids)}
+                />
+                <FieldError message={walkinErrors.pet_ids || walkinErrors.pet_id} />
               </div>
-              <div className="space-y-1">
-                <FieldLabel required>Service</FieldLabel>
-                <Select value={walkinService} onValueChange={setWalkinService}>
-                  <SelectTrigger className={fieldErrorClass(Boolean(walkinErrors.service_type))}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="General Clinical Checkup">
-                      General Clinical Checkup
-                    </SelectItem>
-                    <SelectItem value="Routine Vaccination Booster">
-                      Routine Vaccination Booster
-                    </SelectItem>
-                    <SelectItem value="Deworming Treatment">Deworming Treatment</SelectItem>
-                    <SelectItem value="Minor Surgical Consultation">
-                      Minor Surgical Consultation
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-                <FieldError message={walkinErrors.service_type} />
+
+              <div className="space-y-1 sm:col-span-2">
+                <FieldLabel optional>Attending Veterinarian</FieldLabel>
+                <Combobox
+                  value={walkinVetId}
+                  onChange={setWalkinVetId}
+                  allowClear={Boolean(walkinVetId)}
+                  options={[
+                    { value: '', label: 'Assign Later' },
+                    ...clinicVets.map((v) => ({
+                      value: String(v.user_id),
+                      label: v.full_name,
+                    })),
+                  ]}
+                  placeholder="Select clinic veterinarian..."
+                  searchPlaceholder="Filter veterinarians..."
+                />
               </div>
             </div>
 
-            <div className="space-y-1">
-              <FieldLabel optional>Triage Notes</FieldLabel>
-              <Input
-                value={walkinNotes}
-                onChange={(e) => setWalkinNotes(e.target.value)}
-                placeholder="Reason for walk-in visit..."
-                className={fieldErrorClass(Boolean(walkinErrors.chief_complaint))}
-              />
-              <FieldError message={walkinErrors.chief_complaint} />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <FieldLabel required>Service</FieldLabel>
+                <Combobox
+                  value={walkinService}
+                  onChange={(v) => {
+                    setWalkinService(v);
+                    setWalkinErrors((prev) => ({
+                      ...prev,
+                      service_type: '',
+                      custom_service_type: '',
+                    }));
+                  }}
+                  options={(() => {
+                    const clinicObj = clinicsList.find((c) => c.clinic_id === clinicId);
+                    const clinicSpecific = clinicObj
+                      ? clinicObj.services_offered.split(',').map((s) => s.trim()).filter(Boolean)
+                      : CLINIC_SERVICE_PRESETS;
+                    const seen = new Set<string>();
+                    const combined: ComboboxOption[] = [];
+                    for (const opt of APPOINTMENT_SERVICE_TYPES) {
+                      if (opt.value === 'Other') continue;
+                      seen.add(opt.value.toLowerCase());
+                      combined.push(opt);
+                    }
+                    for (const srv of clinicSpecific) {
+                      if (srv.toLowerCase() === 'other' || seen.has(srv.toLowerCase())) continue;
+                      seen.add(srv.toLowerCase());
+                      combined.push({ value: srv, label: srv });
+                    }
+                    combined.push(APPOINTMENT_SERVICE_TYPES.find((o) => o.value === 'Other')!);
+                    return combined;
+                  })()}
+                  placeholder="Select service..."
+                  invalid={Boolean(walkinErrors.service_type)}
+                />
+                <FieldError message={walkinErrors.service_type} />
+                {walkinService === 'Other' && (
+                  <div className="mt-2 space-y-1">
+                    <FieldLabel required>Custom Service Name</FieldLabel>
+                    <Input
+                      value={walkinCustomService}
+                      onChange={(e) => {
+                        setWalkinCustomService(e.target.value);
+                        setWalkinErrors((prev) => ({ ...prev, custom_service_type: '' }));
+                      }}
+                      placeholder="Specify custom walk-in service..."
+                    />
+                    <FieldError message={walkinErrors.custom_service_type} />
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <FieldLabel optional>Triage Notes</FieldLabel>
+                <Textarea
+                  rows={2}
+                  value={walkinNotes}
+                  onChange={(e) => setWalkinNotes(e.target.value)}
+                  placeholder="Reason for walk-in visit..."
+                />
+                <FieldError message={walkinErrors.chief_complaint} />
+              </div>
             </div>
 
             <DatePickerTime
@@ -849,9 +951,13 @@ export default function ClinicDashboard() {
                 onClick={() => {
                   setWalkinErrors({});
                   const parsed = appointmentBookingSchema.safeParse({
-                    pet_id: Number(walkinPetId) || 0,
+                    pet_id: walkinPetIds[0],
+                    pet_ids: walkinPetIds,
                     clinic_id: clinicId,
+                    attending_vet_id: walkinVetId ? Number(walkinVetId) : undefined,
                     service_type: walkinService,
+                    custom_service_type:
+                      walkinService === 'Other' ? walkinCustomService.trim() : undefined,
                     schedule_date: walkinDateStr,
                     time_slot: walkinTime,
                     chief_complaint: walkinNotes || undefined,
@@ -878,7 +984,7 @@ export default function ClinicDashboard() {
         <DialogContent className="w-[min(calc(100vw-2rem),42rem)] max-h-[85dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
-              Reschedule Patient — {rescheduleTarget?.pet_name}
+              Reschedule Patient — {rescheduleTarget ? formatAppointmentPetNames(rescheduleTarget) : ''}
             </DialogTitle>
           </DialogHeader>
           {rescheduleTarget && (
@@ -936,6 +1042,26 @@ export default function ClinicDashboard() {
           )}
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(cancelTarget)}
+        onOpenChange={(open) => {
+          if (!open) setCancelTarget(null);
+        }}
+        title={`Cancel appointment for ${cancelTarget?.pet_name ?? 'patient'}?`}
+        description={
+          cancelTarget
+            ? `This cancels Appointment #${cancelTarget.appt_id} on ${formatDateDisplay(cancelTarget.schedule_date)} at ${formatTimeDisplay(cancelTarget.time_slot)} and releases the capacity slot.`
+            : 'Cancel this appointment.'
+        }
+        confirmLabel="Cancel Appointment"
+        loading={updateStatusMutation.isPending}
+        onConfirm={() => {
+          if (cancelTarget) {
+            updateStatusMutation.mutate({ appt_id: cancelTarget.appt_id, status: 'Cancelled' });
+          }
+        }}
+      />
     </div>
   );
 }

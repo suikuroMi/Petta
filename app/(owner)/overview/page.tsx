@@ -6,8 +6,10 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/hooks/use-auth';
 import { formatAge, formatDateDisplay, formatTimeDisplay } from '@/lib/format';
 import { SpeciesAvatar } from '@/components/ui/species-badge';
-import type { Appointment, Pet, ReminderNotification } from '@/types';
+import type { Appointment, AuditLogEntry, Pet, ReminderNotification } from '@/types';
 import { AppointmentStatusBadge } from '@/components/status-badge';
+import { formatAppointmentPetNames } from '@/components/pet-multi-select';
+import { formatAuditEntry } from '@/lib/audit-formatter';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -15,6 +17,7 @@ import {
   Bot,
   CalendarPlus,
   Heart,
+  History,
   ArrowRight,
   Calendar,
   MapPin,
@@ -38,13 +41,19 @@ export default function OwnerOverviewPage() {
     queryFn: async () => (await api.get<ReminderNotification[]>('/notifications')).data,
   });
 
+  const { data: recentActivity = [] } = useQuery<AuditLogEntry[]>({
+    queryKey: ['owner-recent-activity', user?.user_id],
+    queryFn: async () =>
+      (await api.get<AuditLogEntry[]>('/audit-logs', { params: { limit: 6 } })).data,
+  });
+
   const upcomingAppts = appointments.filter(
     (a) => a.status !== 'Completed' && a.status !== 'Cancelled'
   );
   const reminderAlerts = notifications.filter((n) => n.type === 'booster' || n.type === 'deworming');
 
   return (
-    <div className="w-full max-w-5xl mx-auto px-[clamp(1rem,3vw,1.5rem)] py-[clamp(1rem,2.5vh,1.75rem)] space-y-[clamp(1rem,2.5vh,1.5rem)] overflow-x-hidden">
+    <div className="w-full max-w-6xl mx-auto px-[clamp(1rem,3vw,1.5rem)] py-[clamp(1rem,2.5vh,1.75rem)] space-y-[clamp(1rem,2.5vh,1.5rem)] overflow-x-clip">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-[clamp(0.75rem,2vw,1rem)]">
         <div>
@@ -195,22 +204,60 @@ export default function OwnerOverviewPage() {
                     key={appt.appt_id}
                     className="p-3 border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                   >
-                    <div className="space-y-0.5">
+                    <div className="space-y-0.5 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-bold text-slate-900">
-                          {appt.pet_name}: {appt.service_type}
+                          {formatAppointmentPetNames(appt)}: {appt.service_type}
                         </span>
                         <AppointmentStatusBadge status={appt.status} />
                       </div>
                       <p className="text-xs text-slate-500 flex items-center gap-1.5">
-                        <MapPin className="h-3 w-3" /> {appt.clinic_name}
+                        <MapPin className="h-3 w-3 shrink-0" /> {appt.clinic_name}
                       </p>
                     </div>
-                    <div className="text-xs font-mono font-semibold text-slate-700">
+                    <div className="text-xs font-mono font-semibold text-slate-700 whitespace-nowrap shrink-0">
                       {formatDateDisplay(appt.schedule_date)} • {formatTimeDisplay(appt.time_slot)}
                     </div>
                   </div>
                 ))
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-sm">
+                <History className="h-4 w-4 text-slate-600" /> Recent Activity
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {recentActivity.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  Your pet profile, weight, and booking activity will appear here.
+                </p>
+              ) : (
+                recentActivity.map((item) => {
+                  const formatted = formatAuditEntry(item);
+                  return (
+                    <div
+                      key={item.audit_id}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-800 truncate">
+                          {formatted.title}
+                          {item.pet_name ? ` — ${item.pet_name}` : ''}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {formatted.summary}
+                        </p>
+                      </div>
+                      <span className="text-[10px] font-mono text-slate-400 whitespace-nowrap shrink-0">
+                        {formatDateDisplay(item.created_at.slice(0, 10))}
+                      </span>
+                    </div>
+                  );
+                })
               )}
             </CardContent>
           </Card>
@@ -241,7 +288,7 @@ export default function OwnerOverviewPage() {
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-slate-900">{n.title}</span>
                       {n.due_date && (
-                        <span className="text-[10px] font-mono font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                        <span className="text-[10px] font-mono font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">
                           {formatDateDisplay(n.due_date)}
                         </span>
                       )}

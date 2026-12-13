@@ -107,6 +107,7 @@ export async function createClinicWithAudit(
 
     await createAlertNotification(tx, {
       dedupeKey: `clinic_registered:${clinicId}`,
+      targetRole: 'clinic',
       clinicId,
       category: 'clinic_update',
       severity: 'low',
@@ -244,6 +245,7 @@ export async function updateClinicWithAudit(
     if (action === 'clinic_deactivated' || action === 'clinic_activated') {
       await createAlertNotification(tx, {
         dedupeKey: `clinic_status:${clinicId}:${nextActive}`,
+        targetRole: 'clinic',
         clinicId,
         category: 'clinic_update',
         severity: nextActive ? 'low' : 'high',

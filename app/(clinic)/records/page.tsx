@@ -152,10 +152,18 @@ function ClinicalRecordsContent() {
                       </div>
                       <p className="text-[11px] text-slate-500 truncate">
                         {p.species} • {p.breed}
+                        {p.current_weight_kg ? ` • ${p.current_weight_kg} kg` : ''}
                       </p>
-                      <p className="text-[11px] text-slate-400 truncate">
-                        Owner: {p.owner_name}
-                      </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] text-slate-400 truncate">
+                          Owner: {p.owner_name}
+                        </p>
+                        {p.allergies && p.allergies.toLowerCase() !== 'none known' && (
+                          <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5 shrink-0">
+                            Allergy
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </button>
                 );

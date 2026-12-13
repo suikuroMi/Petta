@@ -488,6 +488,73 @@ export async function transitionAssistantSession(
   return mapSessionRow(updated);
 }
 
+export async function updateAssistantSessionPetContext(
+  params: {
+    sessionId: string;
+    expectedStateVersion: number;
+    petIds: number[];
+    actor: User;
+    now?: Date;
+  },
+  dbOverride?: DbClient
+): Promise<AssistantSessionRecord> {
+  const db = dbOverride ?? (await getDb());
+  const session = await getAssistantSession(
+    params.sessionId,
+    params.actor,
+    { now: params.now },
+    db
+  );
+
+  if (session.stage === 'EXPIRED' || session.stage === 'CANCELLED') {
+    throw new SessionConflictError(
+      'Cannot switch pet context on an expired or cancelled session.',
+      session.stage === 'EXPIRED' ? 'SESSION_EXPIRED' : 'INVALID_SESSION_TRANSITION',
+      params.expectedStateVersion,
+      session.stateVersion
+    );
+  }
+
+  const uniquePetIds = Array.from(
+    new Set(params.petIds.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0))
+  );
+  if (uniquePetIds.length === 0) {
+    throw new SessionAuthError('Select at least one pet for assistant context.', 'FORBIDDEN_PET_ACCESS');
+  }
+
+  if (params.actor.role === 'owner') {
+    const placeholders = uniquePetIds.map(() => '?').join(', ');
+    const ownedRows = await db.all<{ pet_id: number | string }>(
+      `SELECT pet_id FROM pets WHERE owner_id = ? AND pet_id IN (${placeholders})`,
+      [params.actor.user_id, ...uniquePetIds]
+    );
+    if (ownedRows.length !== uniquePetIds.length) {
+      throw new SessionAuthError(
+        'Access denied: one or more selected pets do not belong to your account.',
+        'FORBIDDEN_PET_ACCESS'
+      );
+    }
+  }
+
+  const nextEntities: AssistantSessionCollectedEntities = {
+    ...session.collectedEntities,
+    selectedPetIds: uniquePetIds,
+  };
+
+  return transitionAssistantSession(
+    {
+      sessionId: session.sessionId,
+      expectedStateVersion: params.expectedStateVersion,
+      nextStage: session.stage,
+      petId: uniquePetIds[0] ?? session.petId,
+      collectedEntities: nextEntities,
+      suspendedDraft: session.suspendedDraft,
+      now: params.now,
+    },
+    db
+  );
+}
+
 export async function resumeSuspendedDraft(
   params: {
     sessionId: string;

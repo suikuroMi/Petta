@@ -9,6 +9,9 @@ import { extractZodFieldErrors, weightRecordCreateSchema } from '@/lib/validatio
 import type { Pet, PetWeightRecord } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { UnitInput } from '@/components/ui/unit-input';
+import { CsvExportButton, DataTablePagination } from '@/components/ui/data-table-controls';
+import { downloadCsv } from '@/lib/export-csv';
 import { Textarea } from '@/components/ui/textarea';
 import {
   Dialog,
@@ -63,6 +66,8 @@ export function PetWeightHistory({
   const [serverError, setServerError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const { data, isLoading } = useQuery<WeightPayload>({
     queryKey: ['pet-weights', pet.pet_id],
@@ -407,10 +412,26 @@ export function PetWeightHistory({
 
       {/* Complete Historical Measurements Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
-        <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+        <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
           <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
             Complete Weight History ({records.length})
           </h4>
+          <CsvExportButton
+            disabled={records.length === 0}
+            onClick={() =>
+              downloadCsv(`weight-history-${pet.name.toLowerCase()}`, records, [
+                { header: 'Entry ID', accessor: (r) => r.weight_record_id },
+                { header: 'Pet', accessor: () => pet.name },
+                { header: 'Weight (kg)', accessor: (r) => r.weight_kg },
+                { header: 'Delta (kg)', accessor: (r) => r.delta_kg ?? '' },
+                { header: 'Delta (%)', accessor: (r) => r.delta_pct ?? '' },
+                { header: 'Measured At', accessor: (r) => r.measured_at },
+                { header: 'Recorded By', accessor: (r) => r.recorded_by_name },
+                { header: 'Clinic', accessor: (r) => r.clinic_name || '' },
+                { header: 'Notes', accessor: (r) => r.notes || '' },
+              ])
+            }
+          />
         </div>
 
         {records.length === 0 ? (
@@ -418,55 +439,68 @@ export function PetWeightHistory({
             No weight records found for {pet.name}.
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
-            {records.map((entry) => (
-              <div
-                key={entry.weight_record_id}
-                className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-slate-50/70"
-              >
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-bold text-slate-900">
-                      {entry.weight_kg} kg
-                    </span>
-                    {entry.delta_kg !== null && entry.delta_kg !== undefined && (
-                      <span
-                        className={
-                          entry.delta_kg > 0
-                            ? 'inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded'
-                            : entry.delta_kg < 0
-                            ? 'inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded'
-                            : 'inline-flex items-center gap-0.5 text-[10px] font-semibold text-slate-500 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded'
-                        }
-                      >
-                        {entry.delta_kg > 0 ? '+' : ''}
-                        {entry.delta_kg} kg
-                        {entry.delta_pct !== null && entry.delta_pct !== undefined
-                          ? ` (${entry.delta_kg > 0 ? '+' : ''}${entry.delta_pct}%)`
-                          : ''}
+          <>
+            <div className="divide-y divide-slate-100">
+              {records.slice((page - 1) * pageSize, page * pageSize).map((entry) => (
+                <div
+                  key={entry.weight_record_id}
+                  className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-slate-50/70"
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-bold text-slate-900">
+                        {entry.weight_kg} kg
                       </span>
-                    )}
-                    {entry.medical_record_id && (
-                      <span className="text-[10px] font-mono bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">
-                        EMR #{entry.medical_record_id}
-                      </span>
+                      {entry.delta_kg !== null && entry.delta_kg !== undefined && (
+                        <span
+                          className={
+                            entry.delta_kg > 0
+                              ? 'inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded'
+                              : entry.delta_kg < 0
+                              ? 'inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded'
+                              : 'inline-flex items-center gap-0.5 text-[10px] font-semibold text-slate-500 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded'
+                          }
+                        >
+                          {entry.delta_kg > 0 ? '+' : ''}
+                          {entry.delta_kg} kg
+                          {entry.delta_pct !== null && entry.delta_pct !== undefined
+                            ? ` (${entry.delta_kg > 0 ? '+' : ''}${entry.delta_pct}%)`
+                            : ''}
+                        </span>
+                      )}
+                      {entry.medical_record_id && (
+                        <span className="text-[10px] font-mono bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">
+                          EMR #{entry.medical_record_id}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Measured: <strong>{formatDateTimeDisplay(entry.measured_at)}</strong>
+                      {' • '}By {entry.recorded_by_name} ({entry.recorded_by_role})
+                      {entry.clinic_name ? ` • ${entry.clinic_name}` : ''}
+                    </p>
+                    {entry.notes && (
+                      <p className="text-[11px] text-slate-600 italic">{entry.notes}</p>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-500">
-                    Measured: <strong>{formatDateTimeDisplay(entry.measured_at)}</strong>
-                    {' • '}By {entry.recorded_by_name} ({entry.recorded_by_role})
-                    {entry.clinic_name ? ` • ${entry.clinic_name}` : ''}
-                  </p>
-                  {entry.notes && (
-                    <p className="text-[11px] text-slate-600 italic">{entry.notes}</p>
-                  )}
+                  <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                    Entry #{entry.weight_record_id}
+                  </span>
                 </div>
-                <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                  Entry #{entry.weight_record_id}
-                </span>
+              ))}
+            </div>
+            {records.length > pageSize && (
+              <div className="px-4 pb-3">
+                <DataTablePagination
+                  totalItems={records.length}
+                  page={page}
+                  pageSize={pageSize}
+                  onPageChange={setPage}
+                  onPageSizeChange={setPageSize}
+                />
               </div>
-            ))}
-          </div>
+            )}
+          </>
         )}
       </div>
 
@@ -487,11 +521,11 @@ export function PetWeightHistory({
           <form onSubmit={handleSubmit} noValidate className="space-y-3.5 text-xs">
             <div className="space-y-1">
               <FieldLabel required htmlFor="weight-kg-input">
-                Weight (kg)
+                Weight
               </FieldLabel>
-              <Input
+              <UnitInput
                 id="weight-kg-input"
-                type="number"
+                unit="kg"
                 step="0.01"
                 min="0.05"
                 max="500"

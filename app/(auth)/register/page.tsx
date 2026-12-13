@@ -11,6 +11,7 @@ import type { User } from '@/types';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 import { FieldError, FieldLabel, fieldErrorClass } from '@/components/ui/field-label';
 import { AlertCircle, ArrowLeft, Info, PawPrint } from 'lucide-react';
 
@@ -141,9 +142,11 @@ export default function RegisterPage() {
                 <FieldLabel required htmlFor="password">
                   Password (min 6 characters)
                 </FieldLabel>
-                <Input
+                <PasswordInput
                   id="password"
-                  type="password"
+                  showStrength
+                  autoComplete="new-password"
+                  placeholder="Create a secure password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className={fieldErrorClass(Boolean(fieldErrors.password))}

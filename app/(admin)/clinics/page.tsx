@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, getApiErrorMessage } from '@/lib/api';
 import {
@@ -10,6 +10,11 @@ import {
   clinicUpdateSchema,
   extractZodFieldErrors,
 } from '@/lib/validations';
+import {
+  CLINIC_SERVICE_PRESETS,
+  OPERATING_HOURS_PRESETS,
+  STAFF_PERMISSION_PRESETS,
+} from '@/lib/constants/veterinary-catalog';
 import type {
   Appointment,
   Clinic,
@@ -17,44 +22,31 @@ import type {
   User,
   VetClinicAssignment,
 } from '@/types';
-import { Badge } from '@/components/ui/badge';
+import { AdminStatsOverview } from '@/components/admin/admin-stats-overview';
+import { ClinicsManagementTab } from '@/components/admin/clinics-management-tab';
+import { PersonnelManagementTab } from '@/components/admin/personnel-management-tab';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Combobox } from '@/components/ui/combobox';
 import { Input } from '@/components/ui/input';
+import { MultiSelect, joinCsvList, parseCsvList } from '@/components/ui/multi-select';
+import { PasswordInput } from '@/components/ui/password-input';
+import { useToast } from '@/components/ui/toast-provider';
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { FieldError, FieldLabel, fieldErrorClass } from '@/components/ui/field-label';
 import {
   AlertCircle,
   Building2,
   CheckCircle2,
-  Eye,
-  Pencil,
   Plus,
   Search,
   Stethoscope,
   UserPlus,
   Users,
-  XCircle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -67,23 +59,25 @@ interface AssignmentsResponse {
 
 export default function AdminClinicsGovernancePage() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [activeTab, setActiveTab] = useState<GovernanceTab>('clinics');
   const [searchText, setSearchText] = useState('');
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Clinic Create/Edit/Details Modal State
+  // Clinic Create/Edit/Details Modal State (structured address subfields serialize cleanly into location + address_detail)
   const [clinicModalMode, setClinicModalMode] = useState<'create' | 'edit' | null>(null);
   const [editingClinicId, setEditingClinicId] = useState<number | null>(null);
   const [detailClinic, setDetailClinic] = useState<Clinic | null>(null);
   const [clinicForm, setClinicForm] = useState({
     clinic_name: '',
-    location: '',
-    address_detail: '',
+    street_address: '',
+    city_municipality: '',
+    province_region: '',
     contact_info: '',
     email: '',
-    operating_hours: 'Mon-Sat 08:30 AM - 05:30 PM',
-    services_offered: 'Routine Vaccination Booster, Deworming Treatment, General Clinical Checkup',
+    operating_hours: 'Mon-Sat 8:00 AM - 6:00 PM',
+    services_offered: 'General Consultation, Annual Vaccination, Deworming & Parasite Control',
   });
   const [clinicFieldErrors, setClinicFieldErrors] = useState<Record<string, string>>({});
   const [clinicServerError, setClinicServerError] = useState<string | null>(null);
@@ -100,7 +94,7 @@ export default function AdminClinicsGovernancePage() {
     clinic_id: '',
     license_number: '',
     specialization: '',
-    staff_permissions: 'manage_appointments, record_weights, review_alerts',
+    staff_permissions: 'appointments:manage, patients:read, patients:weight',
   });
   const [personFieldErrors, setPersonFieldErrors] = useState<Record<string, string>>({});
   const [personServerError, setPersonServerError] = useState<string | null>(null);
@@ -111,7 +105,6 @@ export default function AdminClinicsGovernancePage() {
   const [assignIsPrimary, setAssignIsPrimary] = useState(true);
   const [assignError, setAssignError] = useState<string | null>(null);
 
-  // Queries
   const { data: clinics = [], isLoading: clinicsLoading } = useQuery<Clinic[]>({
     queryKey: ['admin-clinics'],
     queryFn: async () => (await api.get<Clinic[]>('/admin/clinics')).data,
@@ -138,18 +131,22 @@ export default function AdminClinicsGovernancePage() {
     queryClient.invalidateQueries({ queryKey: ['clinics'] });
     queryClient.invalidateQueries({ queryKey: ['admin-personnel'] });
     queryClient.invalidateQueries({ queryKey: ['admin-assignments'] });
+    queryClient.invalidateQueries({ queryKey: ['admin-overview-stats'] });
     queryClient.invalidateQueries({ queryKey: ['audit-logs'] });
   };
 
-  // Clinic Mutations
+  const composedLocation = [clinicForm.city_municipality.trim(), clinicForm.province_region.trim()]
+    .filter(Boolean)
+    .join(', ');
+
   const saveClinicMutation = useMutation({
     mutationFn: async () => {
       if (clinicModalMode === 'edit' && editingClinicId) {
         return (
           await api.patch(`/admin/clinics/${editingClinicId}`, {
             clinic_name: clinicForm.clinic_name,
-            location: clinicForm.location,
-            address_detail: clinicForm.address_detail || null,
+            location: composedLocation,
+            address_detail: clinicForm.street_address.trim() || null,
             contact_info: clinicForm.contact_info,
             email: clinicForm.email || null,
             operating_hours: clinicForm.operating_hours || null,
@@ -160,8 +157,8 @@ export default function AdminClinicsGovernancePage() {
       return (
         await api.post('/admin/clinics', {
           clinic_name: clinicForm.clinic_name,
-          location: clinicForm.location,
-          address_detail: clinicForm.address_detail || undefined,
+          location: composedLocation,
+          address_detail: clinicForm.street_address.trim() || undefined,
           contact_info: clinicForm.contact_info,
           email: clinicForm.email || undefined,
           operating_hours: clinicForm.operating_hours || undefined,
@@ -172,11 +169,12 @@ export default function AdminClinicsGovernancePage() {
       ).data;
     },
     onSuccess: () => {
-      setSuccessMsg(
+      const msg =
         clinicModalMode === 'edit'
           ? 'Clinic details updated successfully.'
-          : 'New partner clinic registered and verified.'
-      );
+          : 'New partner clinic registered and verified.';
+      setSuccessMsg(msg);
+      toast({ variant: 'success', title: msg });
       setClinicModalMode(null);
       setEditingClinicId(null);
       setClinicFieldErrors({});
@@ -204,6 +202,7 @@ export default function AdminClinicsGovernancePage() {
     onSuccess: () => {
       setActionError(null);
       setSuccessMsg('Clinic status updated.');
+      toast({ variant: 'success', title: 'Clinic status updated' });
       invalidateAllGovernance();
     },
     onError: (err) => {
@@ -211,7 +210,6 @@ export default function AdminClinicsGovernancePage() {
     },
   });
 
-  // Personnel Mutations
   const savePersonMutation = useMutation({
     mutationFn: async () => {
       if (personModalMode === 'edit' && editingPersonId) {
@@ -244,11 +242,12 @@ export default function AdminClinicsGovernancePage() {
       ).data;
     },
     onSuccess: () => {
-      setSuccessMsg(
+      const msg =
         personModalMode === 'edit'
           ? 'Personnel account updated.'
-          : `${personForm.role === 'vet' ? 'Veterinarian' : 'Clinic staff'} account created and assigned.`
-      );
+          : `${personForm.role === 'vet' ? 'Veterinarian' : 'Clinic staff'} account created and assigned.`;
+      setSuccessMsg(msg);
+      toast({ variant: 'success', title: msg });
       setPersonModalMode(null);
       setEditingPersonId(null);
       setPersonFieldErrors({});
@@ -267,6 +266,7 @@ export default function AdminClinicsGovernancePage() {
     onSuccess: () => {
       setActionError(null);
       setSuccessMsg('Account activation status updated.');
+      toast({ variant: 'success', title: 'Account status updated' });
       invalidateAllGovernance();
     },
     onError: (err) => {
@@ -290,6 +290,7 @@ export default function AdminClinicsGovernancePage() {
       setAssignClinicId('');
       setAssignError(null);
       setSuccessMsg('Clinic assignment recorded.');
+      toast({ variant: 'success', title: 'Clinic assignment recorded' });
       invalidateAllGovernance();
     },
     onError: (err) => {
@@ -304,6 +305,7 @@ export default function AdminClinicsGovernancePage() {
     onSuccess: () => {
       setActionError(null);
       setSuccessMsg('Clinic assignment ended (history preserved).');
+      toast({ variant: 'info', title: 'Clinic assignment ended' });
       invalidateAllGovernance();
     },
     onError: (err) => {
@@ -319,6 +321,7 @@ export default function AdminClinicsGovernancePage() {
     onSuccess: () => {
       setActionError(null);
       setSuccessMsg('Appointment veterinarian updated.');
+      toast({ variant: 'success', title: 'Appointment doctor assigned' });
       queryClient.invalidateQueries({ queryKey: ['admin-appointments-list'] });
     },
     onError: (err) => {
@@ -354,8 +357,15 @@ export default function AdminClinicsGovernancePage() {
   );
 
   const activeClinics = clinics.filter((c) => c.is_active !== false);
-  const staffAssignments = assignmentsData?.staffAssignments ?? [];
-  const vetAssignments = assignmentsData?.vetAssignments ?? [];
+  const activeClinicOptions = useMemo(
+    () =>
+      activeClinics.map((c) => ({
+        value: String(c.clinic_id),
+        label: c.clinic_name,
+        subLabel: c.location,
+      })),
+    [activeClinics]
+  );
 
   const openCreateClinic = () => {
     setClinicModalMode('create');
@@ -364,12 +374,13 @@ export default function AdminClinicsGovernancePage() {
     setClinicServerError(null);
     setClinicForm({
       clinic_name: '',
-      location: '',
-      address_detail: '',
+      street_address: '',
+      city_municipality: '',
+      province_region: '',
       contact_info: '',
       email: '',
-      operating_hours: 'Mon-Sat 08:30 AM - 05:30 PM',
-      services_offered: 'Routine Vaccination Booster, Deworming Treatment, General Clinical Checkup',
+      operating_hours: 'Mon-Sat 8:00 AM - 6:00 PM',
+      services_offered: 'General Consultation, Annual Vaccination, Deworming & Parasite Control',
     });
   };
 
@@ -378,13 +389,15 @@ export default function AdminClinicsGovernancePage() {
     setEditingClinicId(c.clinic_id);
     setClinicFieldErrors({});
     setClinicServerError(null);
+    const [cityPart = '', ...provParts] = c.location.split(',');
     setClinicForm({
       clinic_name: c.clinic_name,
-      location: c.location,
-      address_detail: c.address_detail || '',
+      street_address: c.address_detail || '',
+      city_municipality: cityPart.trim(),
+      province_region: provParts.join(',').trim(),
       contact_info: c.contact_info,
       email: c.email || '',
-      operating_hours: c.operating_hours || 'Mon-Sat 08:30 AM - 05:30 PM',
+      operating_hours: c.operating_hours || 'Mon-Sat 8:00 AM - 6:00 PM',
       services_offered: c.services_offered,
     });
   };
@@ -403,7 +416,7 @@ export default function AdminClinicsGovernancePage() {
       clinic_id: activeClinics[0] ? String(activeClinics[0].clinic_id) : '',
       license_number: '',
       specialization: '',
-      staff_permissions: 'manage_appointments, record_weights, review_alerts',
+      staff_permissions: 'appointments:manage, patients:read, patients:weight',
     });
   };
 
@@ -431,10 +444,13 @@ export default function AdminClinicsGovernancePage() {
     setClinicServerError(null);
     const schema = clinicModalMode === 'edit' ? clinicUpdateSchema : clinicCreateSchema;
     const parsed = schema.safeParse({
-      ...clinicForm,
+      clinic_name: clinicForm.clinic_name,
+      location: composedLocation,
+      address_detail: clinicForm.street_address.trim() || undefined,
+      contact_info: clinicForm.contact_info,
       email: clinicForm.email.trim() || undefined,
-      address_detail: clinicForm.address_detail.trim() || undefined,
       operating_hours: clinicForm.operating_hours.trim() || undefined,
+      services_offered: clinicForm.services_offered,
     });
     if (!parsed.success) {
       setClinicFieldErrors(extractZodFieldErrors(parsed.error));
@@ -480,11 +496,11 @@ export default function AdminClinicsGovernancePage() {
       <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3">
         <div>
           <h1 className="text-[clamp(1.25rem,4vw,1.75rem)] font-bold text-slate-900 leading-tight">
-            Clinic, Staff &amp; Veterinarian Governance
+            Admin System Overview &amp; Clinic Governance
           </h1>
           <p className="text-xs text-slate-500">
-            Manage veterinary facilities, clinic personnel permissions, multi-clinic assignments,
-            and appointment doctor rosters.
+            Real-time platform KPIs, veterinary facilities, personnel permissions, and multi-clinic
+            assignments.
           </p>
         </div>
 
@@ -500,6 +516,9 @@ export default function AdminClinicsGovernancePage() {
           </Button>
         </div>
       </div>
+
+      {/* Live Real-Data Admin KPI Overview */}
+      <AdminStatsOverview />
 
       {successMsg && (
         <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center justify-between">
@@ -564,826 +583,52 @@ export default function AdminClinicsGovernancePage() {
         </div>
       </div>
 
-      {/* TAB 1: CLINICS */}
       {activeTab === 'clinics' && (
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">Registered Veterinary Facilities</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {clinicsLoading ? (
-              <div className="py-6 text-center text-xs text-slate-500">Loading clinics...</div>
-            ) : (
-              <>
-                <div className="lg:hidden space-y-3">
-                  {filteredClinics.map((clinic) => (
-                    <div
-                      key={clinic.clinic_id}
-                      className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5 text-xs"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="font-bold text-slate-900">
-                            #{clinic.clinic_id} {clinic.clinic_name}
-                          </div>
-                          <div className="text-xs text-slate-600">
-                            {clinic.location} • {clinic.contact_info}
-                          </div>
-                          {clinic.email && (
-                            <div className="text-xs text-slate-500">{clinic.email}</div>
-                          )}
-                        </div>
-                        <div className="flex flex-col items-end gap-1 shrink-0">
-                          {clinic.verified ? (
-                            <Badge variant="default">Verified</Badge>
-                          ) : (
-                            <Badge
-                              variant="outline"
-                              className="bg-amber-50 text-amber-700 border-amber-200"
-                            >
-                              Pending
-                            </Badge>
-                          )}
-                          <Badge
-                            variant="outline"
-                            className={
-                              clinic.is_active !== false
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : 'bg-red-50 text-red-700 border-red-200'
-                            }
-                          >
-                            {clinic.is_active !== false ? 'Active' : 'Inactive'}
-                          </Badge>
-                        </div>
-                      </div>
-                      <p className="text-xs text-slate-600 line-clamp-2">
-                        {clinic.services_offered}
-                      </p>
-                      <div className="text-xs text-slate-500 flex flex-wrap gap-x-3 gap-y-1">
-                        <span>{clinic.operating_hours || 'Mon-Sat 08:30 AM - 05:30 PM'}</span>
-                        <span>
-                          {clinic.vet_count ?? 0} {clinic.vet_count === 1 ? 'Vet' : 'Vets'} • {clinic.staff_count ?? 0} Staff
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="text-xs"
-                          onClick={() => setDetailClinic(clinic)}
-                        >
-                          <Eye className="h-3.5 w-3.5" /> Details
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="text-xs"
-                          onClick={() => openEditClinic(clinic)}
-                        >
-                          <Pencil className="h-3.5 w-3.5" /> Edit
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="text-xs"
-                          onClick={() =>
-                            toggleClinicFlagsMutation.mutate({
-                              clinic_id: clinic.clinic_id,
-                              verified: !clinic.verified,
-                            })
-                          }
-                        >
-                          {clinic.verified ? 'Unverify' : 'Verify'}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className={cn(
-                            'text-xs',
-                            clinic.is_active !== false
-                              ? 'text-red-600 border-red-200 hover:bg-red-50'
-                              : 'text-emerald-700 border-emerald-200 hover:bg-emerald-50'
-                          )}
-                          onClick={() =>
-                            toggleClinicFlagsMutation.mutate({
-                              clinic_id: clinic.clinic_id,
-                              is_active: clinic.is_active === false,
-                            })
-                          }
-                        >
-                          {clinic.is_active !== false ? 'Deactivate' : 'Activate'}
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <div className="hidden lg:block">
-                  <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Facility</TableHead>
-                    <TableHead>Location &amp; Contact</TableHead>
-                    <TableHead>Hours</TableHead>
-                    <TableHead>Personnel</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredClinics.map((clinic) => (
-                    <TableRow key={clinic.clinic_id}>
-                      <TableCell className="text-xs">
-                        <div className="font-bold text-slate-900">
-                          #{clinic.clinic_id} {clinic.clinic_name}
-                        </div>
-                        <div className="text-[11px] text-slate-500 truncate max-w-[14rem]">
-                          {clinic.services_offered}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        <div>{clinic.location}</div>
-                        <div className="text-[11px] text-slate-500">{clinic.contact_info}</div>
-                        {clinic.email && (
-                          <div className="text-[11px] text-slate-400">{clinic.email}</div>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-[11px] text-slate-600">
-                        {clinic.operating_hours || 'Mon-Sat 08:30 AM - 05:30 PM'}
-                      </TableCell>
-                      <TableCell className="text-[11px] text-slate-600">
-                        {clinic.vet_count ?? 0} {clinic.vet_count === 1 ? 'Vet' : 'Vets'} • {clinic.staff_count ?? 0} Staff
-                      </TableCell>
-                      <TableCell className="space-y-1">
-                        <div>
-                          {clinic.verified ? (
-                            <Badge variant="default">Verified</Badge>
-                          ) : (
-                            <Badge
-                              variant="outline"
-                              className="bg-amber-50 text-amber-700 border-amber-200"
-                            >
-                              Pending
-                            </Badge>
-                          )}
-                        </div>
-                        <div>
-                          {clinic.is_active !== false ? (
-                            <Badge
-                              variant="outline"
-                              className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px]"
-                            >
-                              Active
-                            </Badge>
-                          ) : (
-                            <Badge
-                              variant="outline"
-                              className="bg-red-50 text-red-700 border-red-200 text-[10px]"
-                            >
-                              Inactive
-                            </Badge>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex flex-wrap justify-end gap-1.5">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 text-[11px]"
-                            onClick={() => setDetailClinic(clinic)}
-                          >
-                            <Eye className="h-3 w-3" /> Details
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 text-[11px]"
-                            onClick={() => openEditClinic(clinic)}
-                          >
-                            <Pencil className="h-3 w-3" /> Edit
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 text-[11px]"
-                            onClick={() =>
-                              toggleClinicFlagsMutation.mutate({
-                                clinic_id: clinic.clinic_id,
-                                verified: !clinic.verified,
-                              })
-                            }
-                          >
-                            {clinic.verified ? 'Unverify' : 'Verify'}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className={cn(
-                              'h-7 text-[11px]',
-                              clinic.is_active !== false
-                                ? 'text-red-600 border-red-200 hover:bg-red-50'
-                                : 'text-emerald-700 border-emerald-200 hover:bg-emerald-50'
-                            )}
-                            onClick={() =>
-                              toggleClinicFlagsMutation.mutate({
-                                clinic_id: clinic.clinic_id,
-                                is_active: clinic.is_active === false,
-                              })
-                            }
-                          >
-                            {clinic.is_active !== false ? (
-                              <>
-                                <XCircle className="h-3 w-3" /> Deactivate
-                              </>
-                            ) : (
-                              <>
-                                <CheckCircle2 className="h-3 w-3" /> Activate
-                              </>
-                            )}
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-                </div>
-              </>
-            )}
-          </CardContent>
-        </Card>
+        <ClinicsManagementTab
+          clinics={filteredClinics}
+          isLoading={clinicsLoading}
+          onViewDetails={setDetailClinic}
+          onEditClinic={openEditClinic}
+          onToggleFlags={(params) => toggleClinicFlagsMutation.mutate(params)}
+        />
       )}
 
-      {/* TAB 2: CLINIC STAFF */}
       {activeTab === 'staff' && (
-        <div className="space-y-4">
-          <Card>
-            <CardHeader className="pb-3 flex flex-row items-center justify-between">
-              <CardTitle className="text-base">Clinic Staff Accounts</CardTitle>
-              <Button size="sm" onClick={() => openCreatePerson('staff')}>
-                <Plus className="h-3.5 w-3.5" /> Add Staff Member
-              </Button>
-            </CardHeader>
-            <CardContent>
-              {personnelLoading ? (
-                <div className="py-6 text-center text-xs text-slate-500">Loading staff...</div>
-              ) : (
-                <>
-                  <div className="lg:hidden space-y-3">
-                    {staffList.map((staff) => (
-                      <div
-                        key={staff.user_id}
-                        className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2 text-xs"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="font-bold text-slate-900">{staff.full_name}</div>
-                            <div className="text-slate-600">{staff.email}</div>
-                            {staff.phone_number && (
-                              <div className="text-slate-500">{staff.phone_number}</div>
-                            )}
-                          </div>
-                          <Badge
-                            variant="outline"
-                            className={
-                              staff.is_active !== false
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : 'bg-red-50 text-red-700 border-red-200'
-                            }
-                          >
-                            {staff.is_active !== false ? 'Active' : 'Inactive'}
-                          </Badge>
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {staff.assigned_clinics && staff.assigned_clinics.length > 0 ? (
-                            staff.assigned_clinics.map((ac) => (
-                              <Badge key={ac.clinic_id} variant="outline" className="text-xs">
-                                {ac.clinic_name}
-                                {ac.is_primary ? ' (Primary)' : ''}
-                              </Badge>
-                            ))
-                          ) : (
-                            <span className="text-slate-400">Unassigned</span>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap gap-1.5 pt-1">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="text-xs"
-                            onClick={() => openEditPerson(staff)}
-                          >
-                            <Pencil className="h-3.5 w-3.5" /> Edit
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="text-xs"
-                            disabled={staff.is_active === false}
-                            onClick={() => {
-                              setAssignTarget(staff);
-                              setAssignClinicId(
-                                activeClinics[0] ? String(activeClinics[0].clinic_id) : ''
-                              );
-                              setAssignError(null);
-                            }}
-                          >
-                            Assign Clinic
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className={cn(
-                              'text-xs',
-                              staff.is_active !== false
-                                ? 'text-red-600 border-red-200'
-                                : 'text-emerald-700 border-emerald-200'
-                            )}
-                            onClick={() =>
-                              togglePersonActiveMutation.mutate({
-                                user_id: staff.user_id,
-                                is_active: staff.is_active === false,
-                              })
-                            }
-                          >
-                            {staff.is_active !== false ? 'Deactivate' : 'Activate'}
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="hidden lg:block">
-                    <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Name &amp; Contact</TableHead>
-                      <TableHead>Role / Permissions</TableHead>
-                      <TableHead>Assigned Clinic(s)</TableHead>
-                      <TableHead>Account Status</TableHead>
-                      <TableHead className="text-right">Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {staffList.map((staff) => (
-                      <TableRow key={staff.user_id}>
-                        <TableCell className="text-xs">
-                          <div className="font-bold text-slate-900">{staff.full_name}</div>
-                          <div className="text-[11px] text-slate-500">{staff.email}</div>
-                          {staff.phone_number && (
-                            <div className="text-[11px] text-slate-400">{staff.phone_number}</div>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-[11px] text-slate-600">
-                          <div className="font-semibold">{staff.specialization || 'Clinic Staff'}</div>
-                          {staff.staff_permissions && (
-                            <div className="text-slate-400 max-w-xs truncate">
-                              {staff.staff_permissions}
-                            </div>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-xs">
-                          {staff.assigned_clinics && staff.assigned_clinics.length > 0 ? (
-                            <div className="flex flex-wrap gap-1">
-                              {staff.assigned_clinics.map((ac) => (
-                                <Badge key={ac.clinic_id} variant="outline" className="text-[10px]">
-                                  {ac.clinic_name}
-                                  {ac.is_primary ? ' (Primary)' : ''}
-                                </Badge>
-                              ))}
-                            </div>
-                          ) : (
-                            <span className="text-slate-400">Unassigned</span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <Badge
-                            variant="outline"
-                            className={
-                              staff.is_active !== false
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                : 'bg-red-50 text-red-700 border-red-200'
-                            }
-                          >
-                            {staff.is_active !== false ? 'Active' : 'Inactive'}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex flex-wrap justify-end gap-1.5">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-7 text-[11px]"
-                              onClick={() => openEditPerson(staff)}
-                            >
-                              <Pencil className="h-3 w-3" /> Edit
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-7 text-[11px]"
-                              disabled={staff.is_active === false}
-                              onClick={() => {
-                                setAssignTarget(staff);
-                                setAssignClinicId(
-                                  activeClinics[0] ? String(activeClinics[0].clinic_id) : ''
-                                );
-                                setAssignError(null);
-                              }}
-                            >
-                              Assign Clinic
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className={cn(
-                                'h-7 text-[11px]',
-                                staff.is_active !== false
-                                  ? 'text-red-600 border-red-200'
-                                  : 'text-emerald-700 border-emerald-200'
-                              )}
-                              onClick={() =>
-                                togglePersonActiveMutation.mutate({
-                                  user_id: staff.user_id,
-                                  is_active: staff.is_active === false,
-                                })
-                              }
-                            >
-                              {staff.is_active !== false ? 'Deactivate' : 'Activate'}
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-                  </div>
-                </>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-sm">Staff Clinic Assignment History</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {staffAssignments.length === 0 ? (
-                <p className="text-xs text-slate-500">No staff assignment records yet.</p>
-              ) : (
-                staffAssignments.map((a) => (
-                  <div
-                    key={a.assignment_id}
-                    className="p-2.5 rounded-lg border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs"
-                  >
-                    <div>
-                      <strong>{a.user_name}</strong> → {a.clinic_name}{' '}
-                      <Badge
-                        variant="outline"
-                        className={cn(
-                          'ml-1 text-[10px]',
-                          a.is_active
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-slate-100 text-slate-500'
-                        )}
-                      >
-                        {a.is_active ? 'Active' : 'Ended'}
-                      </Badge>
-                      <span className="text-[11px] text-slate-400 block">
-                        Assigned: {a.assigned_at.slice(0, 10)}
-                        {a.unassigned_at ? ` • Ended: ${a.unassigned_at.slice(0, 10)}` : ''}
-                      </span>
-                    </div>
-                    {a.is_active && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 text-[11px] text-red-600 border-red-200"
-                        onClick={() =>
-                          endAssignmentMutation.mutate({
-                            role: 'staff',
-                            assignment_id: a.assignment_id,
-                          })
-                        }
-                      >
-                        End Assignment
-                      </Button>
-                    )}
-                  </div>
-                ))
-              )}
-            </CardContent>
-          </Card>
-        </div>
+        <PersonnelManagementTab
+          role="staff"
+          personnel={staffList}
+          isLoading={personnelLoading}
+          staffAssignments={assignmentsData?.staffAssignments ?? []}
+          onCreatePerson={() => openCreatePerson('staff')}
+          onEditPerson={openEditPerson}
+          onAssignClinic={(u) => {
+            setAssignTarget(u);
+            setAssignClinicId(activeClinics[0] ? String(activeClinics[0].clinic_id) : '');
+            setAssignError(null);
+          }}
+          onToggleActive={(params) => togglePersonActiveMutation.mutate(params)}
+          onEndAssignment={(params) => endAssignmentMutation.mutate(params)}
+        />
       )}
 
-      {/* TAB 3: VETERINARIANS */}
       {activeTab === 'vets' && (
-        <div className="space-y-4">
-          <Card>
-            <CardHeader className="pb-3 flex flex-row items-center justify-between">
-              <CardTitle className="text-base">Licensed Veterinarians</CardTitle>
-              <Button size="sm" onClick={() => openCreatePerson('vet')}>
-                <Plus className="h-3.5 w-3.5" /> Add Veterinarian
-              </Button>
-            </CardHeader>
-            <CardContent>
-              <div className="lg:hidden space-y-3">
-                {vetsList.map((vet) => (
-                  <div
-                    key={vet.user_id}
-                    className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2 text-xs"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-bold text-slate-900">{vet.full_name}</div>
-                        <div className="text-slate-600">{vet.email}</div>
-                        <div className="font-mono text-slate-500">
-                          {vet.license_number || 'Pending PRC'} • {vet.specialization || 'General Practice'}
-                        </div>
-                      </div>
-                      <Badge
-                        variant="outline"
-                        className={
-                          vet.is_active !== false
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-red-50 text-red-700 border-red-200'
-                        }
-                      >
-                        {vet.is_active !== false ? 'Active' : 'Inactive'}
-                      </Badge>
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {vet.assigned_clinics && vet.assigned_clinics.length > 0 ? (
-                        vet.assigned_clinics.map((ac) => (
-                          <Badge key={ac.clinic_id} variant="outline" className="text-xs">
-                            {ac.clinic_name}
-                            {ac.is_primary ? ' (Primary)' : ''}
-                          </Badge>
-                        ))
-                      ) : (
-                        <span className="text-slate-400">Unassigned</span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="text-xs"
-                        onClick={() => openEditPerson(vet)}
-                      >
-                        <Pencil className="h-3.5 w-3.5" /> Edit
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="text-xs"
-                        disabled={vet.is_active === false}
-                        onClick={() => {
-                          setAssignTarget(vet);
-                          setAssignClinicId(
-                            activeClinics[0] ? String(activeClinics[0].clinic_id) : ''
-                          );
-                          setAssignError(null);
-                        }}
-                      >
-                        Assign Clinic
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className={cn(
-                          'text-xs',
-                          vet.is_active !== false
-                            ? 'text-red-600 border-red-200'
-                            : 'text-emerald-700 border-emerald-200'
-                        )}
-                        onClick={() =>
-                          togglePersonActiveMutation.mutate({
-                            user_id: vet.user_id,
-                            is_active: vet.is_active === false,
-                          })
-                        }
-                      >
-                        {vet.is_active !== false ? 'Deactivate' : 'Activate'}
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className="hidden lg:block">
-                <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Veterinarian</TableHead>
-                    <TableHead>License &amp; Specialization</TableHead>
-                    <TableHead>Assigned Clinic(s)</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {vetsList.map((vet) => (
-                    <TableRow key={vet.user_id}>
-                      <TableCell className="text-xs">
-                        <div className="font-bold text-slate-900">{vet.full_name}</div>
-                        <div className="text-[11px] text-slate-500">{vet.email}</div>
-                        {vet.phone_number && (
-                          <div className="text-[11px] text-slate-400">{vet.phone_number}</div>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        <div className="font-mono text-[11px]">
-                          {vet.license_number || 'Pending PRC'}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          {vet.specialization || 'General Practice'}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        {vet.assigned_clinics && vet.assigned_clinics.length > 0 ? (
-                          <div className="flex flex-wrap gap-1">
-                            {vet.assigned_clinics.map((ac) => (
-                              <Badge key={ac.clinic_id} variant="outline" className="text-[10px]">
-                                {ac.clinic_name}
-                                {ac.is_primary ? ' (Primary)' : ''}
-                              </Badge>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="text-slate-400">Unassigned</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant="outline"
-                          className={
-                            vet.is_active !== false
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              : 'bg-red-50 text-red-700 border-red-200'
-                          }
-                        >
-                          {vet.is_active !== false ? 'Active' : 'Inactive'}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex flex-wrap justify-end gap-1.5">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 text-[11px]"
-                            onClick={() => openEditPerson(vet)}
-                          >
-                            <Pencil className="h-3 w-3" /> Edit
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 text-[11px]"
-                            disabled={vet.is_active === false}
-                            onClick={() => {
-                              setAssignTarget(vet);
-                              setAssignClinicId(
-                                activeClinics[0] ? String(activeClinics[0].clinic_id) : ''
-                              );
-                              setAssignError(null);
-                            }}
-                          >
-                            Assign Clinic
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className={cn(
-                              'h-7 text-[11px]',
-                              vet.is_active !== false
-                                ? 'text-red-600 border-red-200'
-                                : 'text-emerald-700 border-emerald-200'
-                            )}
-                            onClick={() =>
-                              togglePersonActiveMutation.mutate({
-                                user_id: vet.user_id,
-                                is_active: vet.is_active === false,
-                              })
-                            }
-                          >
-                            {vet.is_active !== false ? 'Deactivate' : 'Activate'}
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Appointment Vet Assignment Panel */}
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-sm">Assign Veterinarians to Active Appointments</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {appointments
-                .filter((a) => a.status !== 'Completed' && a.status !== 'Cancelled')
-                .slice(0, 12)
-                .map((appt) => {
-                  const eligibleVets = vetsList.filter(
-                    (v) =>
-                      v.is_active !== false &&
-                      v.assigned_clinics?.some((ac) => ac.clinic_id === appt.clinic_id)
-                  );
-                  return (
-                    <div
-                      key={appt.appt_id}
-                      className="p-2.5 rounded-lg border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                    >
-                      <div>
-                        <span className="font-bold text-slate-900">
-                          #{appt.appt_id} {appt.pet_name}
-                        </span>{' '}
-                        • {appt.clinic_name} • {appt.schedule_date} {appt.time_slot} ({appt.status})
-                      </div>
-                      <Select
-                        value={appt.attending_vet_id ? String(appt.attending_vet_id) : 'unassigned'}
-                        onValueChange={(val) =>
-                          assignApptVetMutation.mutate({
-                            appt_id: appt.appt_id,
-                            vet_id: val === 'unassigned' ? null : Number(val),
-                          })
-                        }
-                      >
-                        <SelectTrigger className="h-8 w-52 text-[11px]">
-                          <SelectValue placeholder="Assign veterinarian" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="unassigned">Unassigned</SelectItem>
-                          {eligibleVets.map((v) => (
-                            <SelectItem key={v.user_id} value={String(v.user_id)}>
-                              {v.full_name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  );
-                })}
-            </CardContent>
-          </Card>
-
-          {/* Vet Assignment History */}
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-sm">Veterinarian Clinic Assignment History</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {vetAssignments.length === 0 ? (
-                <p className="text-xs text-slate-500">No veterinarian assignment records yet.</p>
-              ) : (
-                vetAssignments.map((a) => (
-                  <div
-                    key={a.assignment_id}
-                    className="p-2.5 rounded-lg border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs"
-                  >
-                    <div>
-                      <strong>{a.vet_name}</strong> → {a.clinic_name}{' '}
-                      <Badge
-                        variant="outline"
-                        className={cn(
-                          'ml-1 text-[10px]',
-                          a.is_active
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-slate-100 text-slate-500'
-                        )}
-                      >
-                        {a.is_active ? 'Active' : 'Ended'}
-                      </Badge>
-                      <span className="text-[11px] text-slate-400 block">
-                        Assigned: {a.assigned_at.slice(0, 10)}
-                        {a.unassigned_at ? ` • Ended: ${a.unassigned_at.slice(0, 10)}` : ''}
-                      </span>
-                    </div>
-                    {a.is_active && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 text-[11px] text-red-600 border-red-200"
-                        onClick={() =>
-                          endAssignmentMutation.mutate({
-                            role: 'vet',
-                            assignment_id: a.assignment_id,
-                          })
-                        }
-                      >
-                        End Assignment
-                      </Button>
-                    )}
-                  </div>
-                ))
-              )}
-            </CardContent>
-          </Card>
-        </div>
+        <PersonnelManagementTab
+          role="vet"
+          personnel={vetsList}
+          isLoading={personnelLoading}
+          vetAssignments={assignmentsData?.vetAssignments ?? []}
+          appointments={appointments}
+          onCreatePerson={() => openCreatePerson('vet')}
+          onEditPerson={openEditPerson}
+          onAssignClinic={(u) => {
+            setAssignTarget(u);
+            setAssignClinicId(activeClinics[0] ? String(activeClinics[0].clinic_id) : '');
+            setAssignError(null);
+          }}
+          onToggleActive={(params) => togglePersonActiveMutation.mutate(params)}
+          onEndAssignment={(params) => endAssignmentMutation.mutate(params)}
+          onAssignAppointmentVet={(params) => assignApptVetMutation.mutate(params)}
+        />
       )}
 
       {/* Clinic Details Dialog */}
@@ -1394,8 +639,8 @@ export default function AdminClinicsGovernancePage() {
           </DialogHeader>
           {detailClinic && (
             <div className="space-y-2.5 text-xs">
-              <p><strong>Location:</strong> {detailClinic.location}</p>
-              <p><strong>Address:</strong> {detailClinic.address_detail || 'Not provided'}</p>
+              <p><strong>City / Region:</strong> {detailClinic.location}</p>
+              <p><strong>Street Address:</strong> {detailClinic.address_detail || 'Not provided'}</p>
               <p><strong>Contact Phone:</strong> {detailClinic.contact_info}</p>
               <p><strong>Email:</strong> {detailClinic.email || 'Not provided'}</p>
               <p><strong>Operating Hours:</strong> {detailClinic.operating_hours || 'Standard'}</p>
@@ -1412,7 +657,7 @@ export default function AdminClinicsGovernancePage() {
 
       {/* Clinic Create / Edit Dialog */}
       <Dialog open={!!clinicModalMode} onOpenChange={(o) => !o && setClinicModalMode(null)}>
-        <DialogContent className="w-[min(calc(100vw-2rem),32rem)] max-h-[85dvh] overflow-y-auto">
+        <DialogContent className="w-[min(calc(100vw-2rem),34rem)] max-h-[85dvh] overflow-y-auto">
           <DialogHeader className="sticky top-0 z-10 bg-white/95 backdrop-blur-sm pb-2 border-b border-slate-100">
             <DialogTitle>
               {clinicModalMode === 'edit' ? 'Edit Clinic Information' : 'Register Partner Clinic'}
@@ -1433,22 +678,50 @@ export default function AdminClinicsGovernancePage() {
                 id="clinic-name"
                 value={clinicForm.clinic_name}
                 onChange={(e) => setClinicForm({ ...clinicForm, clinic_name: e.target.value })}
+                placeholder="e.g. Healthy Paws Animal Clinic"
                 className={fieldErrorClass(Boolean(clinicFieldErrors.clinic_name))}
               />
               <FieldError message={clinicFieldErrors.clinic_name} />
             </div>
 
+            <div className="space-y-1">
+              <FieldLabel optional htmlFor="clinic-street">Street / Building Address</FieldLabel>
+              <Input
+                id="clinic-street"
+                value={clinicForm.street_address}
+                onChange={(e) => setClinicForm({ ...clinicForm, street_address: e.target.value })}
+                placeholder="e.g. Unit 2B, Magnolia St."
+              />
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <FieldLabel required htmlFor="clinic-loc">City / Municipality</FieldLabel>
+                <FieldLabel required htmlFor="clinic-city">City / Municipality</FieldLabel>
                 <Input
-                  id="clinic-loc"
-                  value={clinicForm.location}
-                  onChange={(e) => setClinicForm({ ...clinicForm, location: e.target.value })}
+                  id="clinic-city"
+                  value={clinicForm.city_municipality}
+                  onChange={(e) =>
+                    setClinicForm({ ...clinicForm, city_municipality: e.target.value })
+                  }
+                  placeholder="e.g. Naga City"
                   className={fieldErrorClass(Boolean(clinicFieldErrors.location))}
                 />
                 <FieldError message={clinicFieldErrors.location} />
               </div>
+              <div className="space-y-1">
+                <FieldLabel optional htmlFor="clinic-province">Province / Region</FieldLabel>
+                <Input
+                  id="clinic-province"
+                  value={clinicForm.province_region}
+                  onChange={(e) =>
+                    setClinicForm({ ...clinicForm, province_region: e.target.value })
+                  }
+                  placeholder="e.g. Camarines Sur"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <FieldLabel required htmlFor="clinic-contact">Contact Number</FieldLabel>
                 <Input
@@ -1460,9 +733,6 @@ export default function AdminClinicsGovernancePage() {
                 />
                 <FieldError message={clinicFieldErrors.contact_info} />
               </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <FieldLabel optional htmlFor="clinic-email">Clinic Email</FieldLabel>
                 <Input
@@ -1475,32 +745,30 @@ export default function AdminClinicsGovernancePage() {
                 />
                 <FieldError message={clinicFieldErrors.email} />
               </div>
-              <div className="space-y-1">
-                <FieldLabel optional htmlFor="clinic-hours">Operating Hours</FieldLabel>
-                <Input
-                  id="clinic-hours"
-                  value={clinicForm.operating_hours}
-                  onChange={(e) => setClinicForm({ ...clinicForm, operating_hours: e.target.value })}
-                />
-              </div>
             </div>
 
             <div className="space-y-1">
-              <FieldLabel optional htmlFor="clinic-address">Street Address</FieldLabel>
-              <Input
-                id="clinic-address"
-                value={clinicForm.address_detail}
-                onChange={(e) => setClinicForm({ ...clinicForm, address_detail: e.target.value })}
+              <FieldLabel optional>Operating Hours</FieldLabel>
+              <Combobox
+                value={clinicForm.operating_hours}
+                onChange={(val) => setClinicForm({ ...clinicForm, operating_hours: val })}
+                options={OPERATING_HOURS_PRESETS}
+                allowCustom
+                customActionLabel="Use custom schedule"
+                placeholder="Select operating hours..."
               />
             </div>
 
             <div className="space-y-1">
-              <FieldLabel required htmlFor="clinic-services">Services Offered</FieldLabel>
-              <Input
-                id="clinic-services"
-                value={clinicForm.services_offered}
-                onChange={(e) => setClinicForm({ ...clinicForm, services_offered: e.target.value })}
-                className={fieldErrorClass(Boolean(clinicFieldErrors.services_offered))}
+              <FieldLabel required>Services Offered</FieldLabel>
+              <MultiSelect
+                values={parseCsvList(clinicForm.services_offered)}
+                onChange={(vals) =>
+                  setClinicForm({ ...clinicForm, services_offered: joinCsvList(vals) })
+                }
+                options={CLINIC_SERVICE_PRESETS}
+                placeholder="Choose clinic services..."
+                invalid={Boolean(clinicFieldErrors.services_offered)}
               />
               <FieldError message={clinicFieldErrors.services_offered} />
             </div>
@@ -1564,7 +832,11 @@ export default function AdminClinicsGovernancePage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <FieldLabel required={personModalMode === 'create'} optional={personModalMode === 'edit'} htmlFor="person-phone">
+                <FieldLabel
+                  required={personModalMode === 'create'}
+                  optional={personModalMode === 'edit'}
+                  htmlFor="person-phone"
+                >
                   Phone Number
                 </FieldLabel>
                 <Input
@@ -1580,9 +852,9 @@ export default function AdminClinicsGovernancePage() {
               {personModalMode === 'create' && (
                 <div className="space-y-1">
                   <FieldLabel required htmlFor="person-password">Temporary Password</FieldLabel>
-                  <Input
+                  <PasswordInput
                     id="person-password"
-                    type="password"
+                    showStrength
                     value={personForm.password}
                     onChange={(e) => setPersonForm({ ...personForm, password: e.target.value })}
                     className={fieldErrorClass(Boolean(personFieldErrors.password))}
@@ -1595,21 +867,14 @@ export default function AdminClinicsGovernancePage() {
             {personModalMode === 'create' && (
               <div className="space-y-1">
                 <FieldLabel required>Initial Assigned Clinic</FieldLabel>
-                <Select
+                <Combobox
                   value={personForm.clinic_id}
-                  onValueChange={(val) => setPersonForm({ ...personForm, clinic_id: val })}
-                >
-                  <SelectTrigger className={fieldErrorClass(Boolean(personFieldErrors.clinic_id))}>
-                    <SelectValue placeholder="Choose active clinic..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {activeClinics.map((c) => (
-                      <SelectItem key={c.clinic_id} value={String(c.clinic_id)}>
-                        {c.clinic_name} ({c.location})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  onChange={(val) => setPersonForm({ ...personForm, clinic_id: val })}
+                  options={activeClinicOptions}
+                  placeholder="Search active clinic..."
+                  searchPlaceholder="Type clinic name or city..."
+                  invalid={Boolean(personFieldErrors.clinic_id)}
+                />
                 <FieldError message={personFieldErrors.clinic_id} />
               </div>
             )}
@@ -1636,11 +901,12 @@ export default function AdminClinicsGovernancePage() {
                     onChange={(e) =>
                       setPersonForm({ ...personForm, specialization: e.target.value })
                     }
+                    placeholder="e.g. Small Animal Medicine"
                   />
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-3">
                 <div className="space-y-1">
                   <FieldLabel optional htmlFor="person-role-title">Role Title</FieldLabel>
                   <Input
@@ -1653,13 +919,14 @@ export default function AdminClinicsGovernancePage() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <FieldLabel optional htmlFor="person-perms">Permissions</FieldLabel>
-                  <Input
-                    id="person-perms"
-                    value={personForm.staff_permissions}
-                    onChange={(e) =>
-                      setPersonForm({ ...personForm, staff_permissions: e.target.value })
+                  <FieldLabel optional>Staff Permissions</FieldLabel>
+                  <MultiSelect
+                    values={parseCsvList(personForm.staff_permissions)}
+                    onChange={(vals) =>
+                      setPersonForm({ ...personForm, staff_permissions: joinCsvList(vals) })
                     }
+                    options={STAFF_PERMISSION_PRESETS}
+                    placeholder="Select staff permissions..."
                   />
                 </div>
               </div>
@@ -1694,18 +961,13 @@ export default function AdminClinicsGovernancePage() {
           <div className="space-y-3 text-xs">
             <div className="space-y-1">
               <FieldLabel required>Active Clinic</FieldLabel>
-              <Select value={assignClinicId} onValueChange={setAssignClinicId}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Choose clinic..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {activeClinics.map((c) => (
-                    <SelectItem key={c.clinic_id} value={String(c.clinic_id)}>
-                      {c.clinic_name} ({c.location})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Combobox
+                value={assignClinicId}
+                onChange={setAssignClinicId}
+                options={activeClinicOptions}
+                placeholder="Search active clinic..."
+                searchPlaceholder="Type clinic name or city..."
+              />
             </div>
 
             <label className="flex items-center gap-2 cursor-pointer">

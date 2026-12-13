@@ -6,7 +6,9 @@ import { appointmentBookingSchema, extractZodFieldErrors } from '@/lib/validatio
 import {
   AppointmentConflictError,
   createTransactionalAppointmentWithMeta,
+  hydrateAppointmentsWithPets,
 } from '@/lib/services/appointments';
+import type { Appointment } from '@/types';
 
 export async function GET(request: Request) {
   const user = await getSessionUser(request);
@@ -15,7 +17,7 @@ export async function GET(request: Request) {
   const db = await getDb();
 
   if (user.role === 'owner') {
-    const rows = await db.all(
+    const rows = await db.all<Appointment>(
       `SELECT
          a.*, p.name as pet_name, p.species as pet_species, p.breed as pet_breed,
          o.full_name as owner_name, o.phone_number as owner_phone,
@@ -31,11 +33,11 @@ export async function GET(request: Request) {
       [user.user_id]
     );
 
-    return NextResponse.json(rows);
+    return NextResponse.json(await hydrateAppointmentsWithPets(db, rows));
   }
 
   if (user.role === 'admin') {
-    const rows = await db.all(
+    const rows = await db.all<Appointment>(
       `SELECT
          a.*, p.name as pet_name, p.species as pet_species, p.breed as pet_breed,
          o.full_name as owner_name, o.phone_number as owner_phone,
@@ -48,7 +50,7 @@ export async function GET(request: Request) {
        LEFT JOIN users v ON v.user_id = a.attending_vet_id
        ORDER BY a.schedule_date ASC, a.time_slot ASC`
     );
-    return NextResponse.json(rows);
+    return NextResponse.json(await hydrateAppointmentsWithPets(db, rows));
   }
 
   const clinicIds = await getAssignedActiveClinicIds(db, user);
@@ -56,7 +58,7 @@ export async function GET(request: Request) {
     return NextResponse.json([]);
   }
   const placeholders = clinicIds.map(() => '?').join(', ');
-  const rows = await db.all(
+  const rows = await db.all<Appointment>(
     `SELECT
        a.*, p.name as pet_name, p.species as pet_species, p.breed as pet_breed,
        o.full_name as owner_name, o.phone_number as owner_phone,
@@ -72,7 +74,7 @@ export async function GET(request: Request) {
     clinicIds
   );
 
-  return NextResponse.json(rows);
+  return NextResponse.json(await hydrateAppointmentsWithPets(db, rows));
 }
 
 export async function POST(request: Request) {

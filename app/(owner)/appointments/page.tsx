@@ -10,7 +10,12 @@ import { appointmentRescheduleSchema, extractZodFieldErrors } from '@/lib/valida
 import type { Appointment, ClinicSlotAvailability } from '@/types';
 import { AppointmentStatusBadge } from '@/components/status-badge';
 import { AppointmentCalendarView } from '@/components/appointment-calendar-view';
+import { formatAppointmentPetNames } from '@/components/pet-multi-select';
 import { DatePickerTime } from '@/components/date-picker-time';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { CsvExportButton } from '@/components/ui/data-table-controls';
+import { useToast } from '@/components/ui/toast-provider';
+import { downloadCsv } from '@/lib/export-csv';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { FieldError } from '@/components/ui/field-label';
@@ -40,11 +45,13 @@ type ViewMode = 'list' | 'calendar';
 
 export default function MyAppointmentsPage() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [tab, setTab] = useState<TabFilter>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [calendarMonth, setCalendarMonth] = useState<Date>(startOfMonth(new Date()));
 
   const [rescheduleTarget, setRescheduleTarget] = useState<Appointment | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<Appointment | null>(null);
   const [rescheduleDateObj, setRescheduleDateObj] = useState<Date | undefined>(undefined);
   const [rescheduleDateStr, setRescheduleDateStr] = useState('');
   const [rescheduleTime, setRescheduleTime] = useState('');
@@ -78,10 +85,13 @@ export default function MyAppointmentsPage() {
     },
     onSuccess: () => {
       setActionError(null);
+      setCancelTarget(null);
+      toast({ variant: 'info', title: 'Appointment cancelled' });
       queryClient.invalidateQueries({ queryKey: ['my-appointments'] });
       queryClient.invalidateQueries({ queryKey: ['clinic-slots'] });
     },
     onError: (err) => {
+      setCancelTarget(null);
       setActionError(getApiErrorMessage(err, 'Failed to cancel booking'));
     },
   });
@@ -99,6 +109,7 @@ export default function MyAppointmentsPage() {
     onSuccess: () => {
       setActionError(null);
       setRescheduleTarget(null);
+      toast({ variant: 'success', title: 'Appointment rescheduled' });
       queryClient.invalidateQueries({ queryKey: ['my-appointments'] });
       queryClient.invalidateQueries({ queryKey: ['clinic-slots'] });
     },
@@ -166,6 +177,22 @@ export default function MyAppointmentsPage() {
             </button>
           </div>
 
+          <CsvExportButton
+            disabled={filtered.length === 0}
+            onClick={() =>
+              downloadCsv('petta-appointments', filtered, [
+                { header: 'Appointment ID', accessor: (a) => a.appt_id },
+                { header: 'Pet', accessor: (a) => formatAppointmentPetNames(a) },
+                { header: 'Clinic', accessor: (a) => a.clinic_name || `#${a.clinic_id}` },
+                { header: 'Veterinarian', accessor: (a) => a.vet_name || 'Unassigned' },
+                { header: 'Service', accessor: (a) => a.service_type },
+                { header: 'Date', accessor: (a) => a.schedule_date },
+                { header: 'Time', accessor: (a) => a.time_slot },
+                { header: 'Status', accessor: (a) => a.status },
+              ])
+            }
+          />
+
           <Link href="/appointments/book">
             <Button size="sm">
               <Plus className="h-4 w-4" /> Book Appointment
@@ -224,7 +251,7 @@ export default function MyAppointmentsPage() {
           monthDate={calendarMonth}
           onMonthChange={setCalendarMonth}
           onReschedule={openReschedule}
-          onCancel={(appt) => cancelMutation.mutate(appt.appt_id)}
+          onCancel={(appt) => setCancelTarget(appt)}
         />
       ) : filtered.length === 0 ? (
         <Card className="text-center py-12">
@@ -254,7 +281,7 @@ export default function MyAppointmentsPage() {
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-bold text-slate-900">
-                        {appt.pet_name || `Pet #${appt.pet_id}`} • {appt.service_type}
+                        {formatAppointmentPetNames(appt)} • {appt.service_type}
                       </span>
                       <AppointmentStatusBadge status={appt.status} />
                     </div>
@@ -311,7 +338,7 @@ export default function MyAppointmentsPage() {
                           size="sm"
                           variant="outline"
                           className="text-red-600 border-red-200 hover:bg-red-50"
-                          onClick={() => cancelMutation.mutate(appt.appt_id)}
+                          onClick={() => setCancelTarget(appt)}
                           disabled={cancelMutation.isPending}
                         >
                           <X className="h-3.5 w-3.5" /> Cancel
@@ -397,6 +424,24 @@ export default function MyAppointmentsPage() {
           )}
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(cancelTarget)}
+        onOpenChange={(open) => {
+          if (!open) setCancelTarget(null);
+        }}
+        title={`Cancel appointment for ${cancelTarget?.pet_name ?? 'this pet'}?`}
+        description={
+          cancelTarget
+            ? `This releases your ${formatTimeDisplay(cancelTarget.time_slot)} slot on ${formatDateDisplay(cancelTarget.schedule_date)} at ${cancelTarget.clinic_name}.`
+            : 'Cancel this appointment.'
+        }
+        confirmLabel="Cancel Appointment"
+        loading={cancelMutation.isPending}
+        onConfirm={() => {
+          if (cancelTarget) cancelMutation.mutate(cancelTarget.appt_id);
+        }}
+      />
     </div>
   );
 }

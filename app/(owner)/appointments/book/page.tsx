@@ -1,47 +1,97 @@
 'use client';
 
-import { Suspense, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import { api, getApiErrorMessage } from '@/lib/api';
-import { formatDateDisplay, formatTimeDisplay } from '@/lib/format';
+import { formatAge, formatDateDisplay, formatTimeDisplay } from '@/lib/format';
 import { appointmentBookingSchema, extractZodFieldErrors } from '@/lib/validations';
 import type { Clinic, ClinicSlotAvailability, Pet } from '@/types';
 import { DatePickerTime } from '@/components/date-picker-time';
+import { PetMultiSelect } from '@/components/pet-multi-select';
+import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
+import { APPOINTMENT_SERVICE_TYPES } from '@/lib/constants/veterinary-catalog';
+import { useToast } from '@/components/ui/toast-provider';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { FieldError, FieldLabel, fieldErrorClass } from '@/components/ui/field-label';
+import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { AlertCircle, ArrowLeft, CheckCircle2, Info, Search } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ArrowLeft, CheckCircle2, Info, Scale, Stethoscope } from 'lucide-react';
 import { cn } from '@/lib/utils';
+
+interface ClinicVetOption {
+  user_id: number;
+  full_name: string;
+  license_number: string | null;
+  specialization: string | null;
+  is_primary: boolean;
+}
+
+const BOOKING_DRAFT_KEY = 'petta_booking_form_draft_v1';
 
 function BookAppointmentContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   const preselectedPetId = searchParams.get('petId') || '';
 
-  const [petIdState, setPetId] = useState<string>(preselectedPetId);
+  const [petIdsState, setPetIdsState] = useState<number[] | null>(() => {
+    const parsed = Number(preselectedPetId);
+    return Number.isInteger(parsed) && parsed > 0 ? [parsed] : null;
+  });
   const [clinicIdState, setClinicId] = useState<string>('');
-  const [serviceTypeState, setServiceType] = useState<string>('');
+  const [vetIdState, setVetIdState] = useState<string>('');
+  const [serviceTypeState, setServiceType] = useState<string>('General Checkup');
+  const [customServiceType, setCustomServiceType] = useState<string>('');
   const [chiefComplaint, setChiefComplaint] = useState<string>('');
-  const [clinicSearch, setClinicSearch] = useState<string>('');
   const [selectedDateObj, setSelectedDateObj] = useState<Date | undefined>(new Date());
   const [selectedDateStr, setSelectedDateStr] = useState<string>(format(new Date(), 'yyyy-MM-dd'));
   const [selectedTime, setSelectedTime] = useState<string>('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
   const idempotencyRef = useRef<{ signature: string; key: string } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const timer = window.setTimeout(() => {
+      try {
+        const raw = window.localStorage.getItem(BOOKING_DRAFT_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as {
+          petId?: string;
+          petIds?: number[];
+          clinicId?: string;
+          vetId?: string;
+          serviceType?: string;
+          customServiceType?: string;
+          chiefComplaint?: string;
+        };
+        if (!preselectedPetId) {
+          if (Array.isArray(parsed.petIds) && parsed.petIds.length > 0) {
+            setPetIdsState(Array.from(new Set(parsed.petIds.filter((n) => Number.isInteger(n) && n > 0))));
+          } else if (parsed.petId && Number(parsed.petId) > 0) {
+            setPetIdsState([Number(parsed.petId)]);
+          }
+        }
+        if (parsed.clinicId) setClinicId(parsed.clinicId);
+        if (parsed.vetId) setVetIdState(parsed.vetId);
+        if (parsed.serviceType) setServiceType(parsed.serviceType);
+        if (parsed.customServiceType) setCustomServiceType(parsed.customServiceType);
+        if (parsed.chiefComplaint) setChiefComplaint(parsed.chiefComplaint);
+        if (parsed.clinicId || parsed.chiefComplaint || parsed.customServiceType) {
+          setDraftRestored(true);
+        }
+      } catch {
+        // Ignore malformed draft
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [preselectedPetId]);
 
   const getStableIdempotencyKey = (signature: string) => {
     if (idempotencyRef.current && idempotencyRef.current.signature === signature) {
@@ -65,24 +115,81 @@ function BookAppointmentContent() {
     queryFn: async () => (await api.get<Clinic[]>('/clinics')).data,
   });
 
-  const petId = petIdState || preselectedPetId || (pets[0] ? String(pets[0].pet_id) : '');
+  const selectedPetIds = useMemo(() => {
+    if (petIdsState !== null) {
+      const validIds = new Set(pets.map((p) => p.pet_id));
+      return validIds.size > 0 ? petIdsState.filter((id) => validIds.has(id)) : petIdsState;
+    }
+    return pets[0] ? [pets[0].pet_id] : [];
+  }, [petIdsState, pets]);
   const clinicId = clinicIdState || (clinics[0] ? String(clinics[0].clinic_id) : '');
 
-  const filteredClinics = clinics.filter(
-    (c) =>
-      c.clinic_name.toLowerCase().includes(clinicSearch.toLowerCase()) ||
-      c.location.toLowerCase().includes(clinicSearch.toLowerCase())
-  );
+  const { data: clinicVets = [], isLoading: vetsLoading } = useQuery<ClinicVetOption[]>({
+    queryKey: ['clinic-vets', clinicId],
+    queryFn: async () => (await api.get<ClinicVetOption[]>(`/clinics/${clinicId}/vets`)).data,
+    enabled: Boolean(clinicId),
+  });
 
   const activeClinic = clinics.find((c) => String(c.clinic_id) === clinicId) || null;
-  const activePet = pets.find((p) => String(p.pet_id) === petId) || null;
-  const availableServices = activeClinic
-    ? activeClinic.services_offered.split(',').map((s) => s.trim())
-    : [];
-  const serviceType = serviceTypeState || availableServices[0] || '';
+  const selectedPets = useMemo(
+    () =>
+      selectedPetIds
+        .map((id) => pets.find((p) => p.pet_id === id))
+        .filter((p): p is Pet => Boolean(p)),
+    [pets, selectedPetIds]
+  );
+  const activePet = selectedPets[0] || null;
+  const serviceOptions: ComboboxOption[] = useMemo(() => {
+    const clinicSpecific = activeClinic
+      ? activeClinic.services_offered
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    const seen = new Set<string>();
+    const combined: ComboboxOption[] = [];
+    for (const opt of APPOINTMENT_SERVICE_TYPES) {
+      if (opt.value === 'Other') continue;
+      seen.add(opt.value.toLowerCase());
+      combined.push(opt);
+    }
+    for (const srv of clinicSpecific) {
+      if (srv.toLowerCase() === 'other') continue;
+      if (!seen.has(srv.toLowerCase())) {
+        seen.add(srv.toLowerCase());
+        combined.push({ value: srv, label: srv, subLabel: 'Clinic-offered specialty' });
+      }
+    }
+    const otherOpt = APPOINTMENT_SERVICE_TYPES.find((o) => o.value === 'Other')!;
+    combined.push(otherOpt);
+    return combined;
+  }, [activeClinic]);
+
+  const serviceType = serviceTypeState || serviceOptions[0]?.value || 'General Checkup';
+  const resolvedServiceLabel =
+    serviceType === 'Other' ? customServiceType.trim() : serviceType;
+  const selectedVet =
+    clinicVets.find((v) => String(v.user_id) === vetIdState) || null;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (selectedPetIds.length === 0 && !clinicId && !chiefComplaint && !customServiceType) return;
+    window.localStorage.setItem(
+      BOOKING_DRAFT_KEY,
+      JSON.stringify({
+        petIds: selectedPetIds,
+        clinicId,
+        vetId: vetIdState,
+        serviceType,
+        customServiceType,
+        chiefComplaint,
+      })
+    );
+  }, [selectedPetIds, clinicId, vetIdState, serviceType, customServiceType, chiefComplaint]);
+
   const activeStep: 1 | 2 | 3 = selectedTime
     ? 3
-    : petId && clinicId && serviceType && selectedDateStr
+    : selectedPetIds.length > 0 && clinicId && resolvedServiceLabel && selectedDateStr
     ? 2
     : 1;
 
@@ -101,16 +208,47 @@ function BookAppointmentContent() {
     enabled: !!clinicId && !!selectedDateStr,
   });
 
+  const clinicOptions: ComboboxOption[] = useMemo(
+    () =>
+      clinics.map((c) => ({
+        value: String(c.clinic_id),
+        label: c.clinic_name,
+        subLabel: `${c.location}${c.operating_hours ? ` • ${c.operating_hours}` : ''}`,
+      })),
+    [clinics]
+  );
+
+  const vetOptions: ComboboxOption[] = useMemo(
+    () => [
+      {
+        value: '',
+        label: 'Any Available Veterinarian',
+        subLabel: 'Assigned at clinic check-in based on doctor availability',
+      },
+      ...clinicVets.map((v) => ({
+        value: String(v.user_id),
+        label: v.full_name,
+        subLabel: [v.specialization, v.license_number ? `PRC ${v.license_number}` : null]
+          .filter(Boolean)
+          .join(' • ') || (v.is_primary ? 'Primary Attending Veterinarian' : 'Clinic Veterinarian'),
+      })),
+    ],
+    [clinicVets]
+  );
+
   const bookingMutation = useMutation({
     mutationFn: async () => {
-      const signature = `${petId}|${clinicId}|${serviceType.trim()}|${selectedDateStr}|${selectedTime}`;
+      const signature = `${selectedPetIds.join(',')}|${clinicId}|${vetIdState}|${resolvedServiceLabel}|${selectedDateStr}|${selectedTime}`;
       const idempotencyKey = getStableIdempotencyKey(signature);
       const res = await api.post(
         '/appointments',
         {
-          pet_id: Number(petId),
+          pet_id: selectedPetIds[0],
+          pet_ids: selectedPetIds,
           clinic_id: Number(clinicId),
+          attending_vet_id: selectedVet ? selectedVet.user_id : undefined,
           service_type: serviceType,
+          custom_service_type: serviceType === 'Other' ? customServiceType.trim() : undefined,
           schedule_date: selectedDateStr,
           time_slot: selectedTime,
           chief_complaint: chiefComplaint || undefined,
@@ -123,9 +261,19 @@ function BookAppointmentContent() {
       return res.data;
     },
     onSuccess: () => {
+      if (typeof window !== 'undefined') {
+        window.localStorage.removeItem(BOOKING_DRAFT_KEY);
+      }
       queryClient.invalidateQueries({ queryKey: ['my-appointments'] });
       queryClient.invalidateQueries({ queryKey: ['clinic-slots'] });
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      const petLabel =
+        selectedPets.length > 0 ? selectedPets.map((p) => p.name).join(', ') : 'Pet';
+      toast({
+        variant: 'success',
+        title: 'Appointment request submitted',
+        description: `${petLabel} booked at ${activeClinic?.clinic_name ?? 'clinic'} for ${formatDateDisplay(selectedDateStr)}.`,
+      });
       router.push('/appointments');
     },
     onError: (err) => {
@@ -136,10 +284,8 @@ function BookAppointmentContent() {
 
   const handleClinicChange = (newClinicId: string) => {
     setClinicId(newClinicId);
+    setVetIdState('');
     setSelectedTime('');
-    const nextClinic = clinics.find((c) => String(c.clinic_id) === newClinicId);
-    const services = nextClinic ? nextClinic.services_offered.split(',').map((s) => s.trim()) : [];
-    setServiceType(services[0] || '');
   };
 
   return (
@@ -151,18 +297,38 @@ function BookAppointmentContent() {
         >
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Appointments
         </Link>
-        <h1 className="text-[clamp(1.25rem,4vw,1.75rem)] font-bold text-slate-900 mt-2 leading-tight">
-          Book a Clinic Appointment
-        </h1>
-        <p className="text-xs text-slate-500">
-          Select your pet, pick a verified clinic, and reserve a real-time capacity-controlled slot.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 mt-2">
+          <div>
+            <h1 className="text-[clamp(1.25rem,4vw,1.75rem)] font-bold text-slate-900 leading-tight">
+              Book a Clinic Appointment
+            </h1>
+            <p className="text-xs text-slate-500">
+              Select your pet, verified clinic, preferred doctor, and reserve a capacity-controlled slot.
+            </p>
+          </div>
+          {draftRestored && (
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof window !== 'undefined') {
+                  window.localStorage.removeItem(BOOKING_DRAFT_KEY);
+                }
+                setChiefComplaint('');
+                setVetIdState('');
+                setDraftRestored(false);
+              }}
+              className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2.5 py-1 hover:bg-emerald-100 cursor-pointer"
+            >
+              Draft restored • Clear draft
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Step Progress Bar (updates dynamically from selections) */}
       <div className="grid grid-cols-3 gap-2 text-center text-xs font-semibold">
         {[
-          { num: 1 as const, label: '1. Select Service' },
+          { num: 1 as const, label: '1. Patient & Clinic' },
           { num: 2 as const, label: '2. Date & Time Slot' },
           { num: 3 as const, label: '3. Confirmation' },
         ].map((item) => (
@@ -189,19 +355,20 @@ function BookAppointmentContent() {
 
       {/* Step 1: Appointment Details */}
       <section className="bg-white border border-slate-200 rounded-xl p-4 md:p-6 space-y-4 shadow-sm">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-            1. Appointment Details
+            1. Patient, Clinic &amp; Doctor
           </h2>
-          <div className="relative w-48 hidden sm:block">
-            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2.5" />
-            <Input
-              value={clinicSearch}
-              onChange={(e) => setClinicSearch(e.target.value)}
-              placeholder="Filter clinic/city..."
-              className="h-8 pl-8 text-xs"
-            />
-          </div>
+          {activePet && (
+            <div className="hidden sm:flex items-center gap-2 text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-full px-3 py-1">
+              <span>{activePet.species} • {formatAge(activePet.date_of_birth)}</span>
+              {activePet.current_weight_kg && (
+                <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                  <Scale className="h-3 w-3" /> {activePet.current_weight_kg} kg
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {pets.length === 0 ? (
@@ -212,58 +379,95 @@ function BookAppointmentContent() {
             </Link>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-            <div className="space-y-1.5">
-              <FieldLabel required>Select Pet</FieldLabel>
-              <Select value={petId} onValueChange={setPetId}>
-                <SelectTrigger className={fieldErrorClass(Boolean(fieldErrors.pet_id))}>
-                  <SelectValue placeholder="Choose a pet" />
-                </SelectTrigger>
-                <SelectContent>
-                  {pets.map((p) => (
-                    <SelectItem key={p.pet_id} value={String(p.pet_id)}>
-                      {p.name} ({p.species} - {p.breed})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <FieldError message={fieldErrors.pet_id} />
+          <>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div className="space-y-1.5 md:col-span-2">
+                <FieldLabel required>Select Pet(s) for This Visit</FieldLabel>
+                <PetMultiSelect
+                  pets={pets}
+                  selectedPetIds={selectedPetIds}
+                  onChange={(ids) => {
+                    setPetIdsState(ids);
+                    setFieldErrors((prev) => ({ ...prev, pet_id: '', pet_ids: '' }));
+                  }}
+                  placeholder="Select one or more of your pets..."
+                  invalid={Boolean(fieldErrors.pet_id || fieldErrors.pet_ids)}
+                />
+                <FieldError message={fieldErrors.pet_ids || fieldErrors.pet_id} />
+              </div>
+
+              <div className="space-y-1.5">
+                <FieldLabel required>Select Veterinary Clinic</FieldLabel>
+                <Combobox
+                  value={clinicId}
+                  onChange={handleClinicChange}
+                  options={clinicOptions}
+                  placeholder="Search verified clinic or city..."
+                  searchPlaceholder="Type clinic name or city..."
+                  invalid={Boolean(fieldErrors.clinic_id)}
+                />
+                <FieldError message={fieldErrors.clinic_id} />
+              </div>
+
+              <div className="space-y-1.5">
+                <FieldLabel required>Service Type</FieldLabel>
+                <Combobox
+                  value={serviceType}
+                  onChange={(val) => {
+                    setServiceType(val);
+                    setFieldErrors((prev) => ({ ...prev, service_type: '', custom_service_type: '' }));
+                  }}
+                  options={serviceOptions}
+                  placeholder="Select service type..."
+                  searchPlaceholder="Search service types..."
+                  invalid={Boolean(fieldErrors.service_type)}
+                />
+                <FieldError message={fieldErrors.service_type} />
+                {serviceType === 'Other' && (
+                  <div className="mt-2 space-y-1">
+                    <FieldLabel required>Custom Service Name</FieldLabel>
+                    <Input
+                      value={customServiceType}
+                      onChange={(e) => {
+                        setCustomServiceType(e.target.value);
+                        setFieldErrors((prev) => ({ ...prev, custom_service_type: '' }));
+                      }}
+                      placeholder="e.g., Microchip Implant & Registry"
+                      className={fieldErrorClass(Boolean(fieldErrors.custom_service_type))}
+                    />
+                    <FieldError message={fieldErrors.custom_service_type} />
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-1.5 md:col-span-2">
+                <FieldLabel optional>Preferred Veterinarian (Filtered by Clinic)</FieldLabel>
+                <Combobox
+                  value={vetIdState}
+                  onChange={setVetIdState}
+                  options={vetOptions}
+                  loading={vetsLoading}
+                  allowClear={Boolean(vetIdState)}
+                  placeholder="Any Available Veterinarian"
+                  searchPlaceholder="Filter clinic veterinarians..."
+                />
+              </div>
             </div>
 
-            <div className="space-y-1.5">
-              <FieldLabel required>Select Veterinary Clinic</FieldLabel>
-              <Select value={clinicId} onValueChange={handleClinicChange}>
-                <SelectTrigger className={fieldErrorClass(Boolean(fieldErrors.clinic_id))}>
-                  <SelectValue placeholder="Choose verified clinic" />
-                </SelectTrigger>
-                <SelectContent>
-                  {filteredClinics.map((c) => (
-                    <SelectItem key={c.clinic_id} value={String(c.clinic_id)}>
-                      {c.clinic_name} ({c.location})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <FieldError message={fieldErrors.clinic_id} />
-            </div>
-
-            <div className="space-y-1.5">
-              <FieldLabel required>Service Type</FieldLabel>
-              <Select value={serviceType} onValueChange={setServiceType}>
-                <SelectTrigger className={fieldErrorClass(Boolean(fieldErrors.service_type))}>
-                  <SelectValue placeholder="Select service" />
-                </SelectTrigger>
-                <SelectContent>
-                  {availableServices.map((srv) => (
-                    <SelectItem key={srv} value={srv}>
-                      {srv}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <FieldError message={fieldErrors.service_type} />
-            </div>
-          </div>
+            {selectedPets
+              .filter((p) => p.allergies && p.allergies.toLowerCase() !== 'none known')
+              .map((pet) => (
+                <div
+                  key={pet.pet_id}
+                  className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2"
+                >
+                  <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                  <span>
+                    <strong>Recorded Allergy Alert for {pet.name}:</strong> {pet.allergies}
+                  </span>
+                </div>
+              ))}
+          </>
         )}
 
         <div className="space-y-1.5 text-xs">
@@ -308,24 +512,33 @@ function BookAppointmentContent() {
       </section>
 
       {/* Step 3 Summary Card */}
-      {selectedTime && activePet && activeClinic && (
+      {selectedTime && selectedPets.length > 0 && activeClinic && (
         <section className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 md:p-5 space-y-2 text-xs">
           <div className="flex items-center gap-2 font-bold text-emerald-900">
             <CheckCircle2 className="h-4 w-4 text-emerald-600" />
             <span>3. Booking Summary Ready</span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 pt-1 text-slate-700">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3 pt-1 text-slate-700">
             <div>
-              <span className="text-[10px] uppercase text-slate-500 block">Patient</span>
-              <strong>{activePet.name}</strong>
+              <span className="text-[10px] uppercase text-slate-500 block">
+                {selectedPets.length > 1 ? `Patients (${selectedPets.length})` : 'Patient'}
+              </span>
+              <strong>{selectedPets.map((p) => p.name).join(', ')}</strong>
             </div>
             <div>
               <span className="text-[10px] uppercase text-slate-500 block">Clinic</span>
               <strong>{activeClinic.clinic_name}</strong>
             </div>
             <div>
+              <span className="text-[10px] uppercase text-slate-500 block">Veterinarian</span>
+              <strong className="inline-flex items-center gap-1">
+                <Stethoscope className="h-3 w-3 text-emerald-700 shrink-0" />
+                {selectedVet ? selectedVet.full_name : 'Any Available'}
+              </strong>
+            </div>
+            <div>
               <span className="text-[10px] uppercase text-slate-500 block">Service</span>
-              <strong>{serviceType}</strong>
+              <strong>{resolvedServiceLabel || serviceType}</strong>
             </div>
             <div>
               <span className="text-[10px] uppercase text-slate-500 block">Reserved Slot</span>
@@ -361,9 +574,12 @@ function BookAppointmentContent() {
             setSubmitError(null);
             setFieldErrors({});
             const parsed = appointmentBookingSchema.safeParse({
-              pet_id: petId ? Number(petId) : undefined,
+              pet_id: selectedPetIds[0],
+              pet_ids: selectedPetIds,
               clinic_id: clinicId ? Number(clinicId) : undefined,
+              attending_vet_id: selectedVet ? selectedVet.user_id : undefined,
               service_type: serviceType,
+              custom_service_type: serviceType === 'Other' ? customServiceType.trim() : undefined,
               schedule_date: selectedDateStr,
               time_slot: selectedTime,
               chief_complaint: chiefComplaint || undefined,

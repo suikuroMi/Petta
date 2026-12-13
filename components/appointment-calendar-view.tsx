@@ -2,22 +2,28 @@
 
 import { useMemo, useState } from 'react';
 import {
+  addDays,
   addMonths,
+  addWeeks,
   eachDayOfInterval,
   endOfMonth,
   endOfWeek,
   format,
   isSameMonth,
   isToday,
+  parseISO,
   startOfMonth,
   startOfWeek,
+  subDays,
   subMonths,
+  subWeeks,
 } from 'date-fns';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { formatDateDisplay, formatTimeDisplay } from '@/lib/format';
 import type { Appointment, AppointmentStatus } from '@/types';
 import { AppointmentStatusBadge } from '@/components/status-badge';
+import { formatAppointmentPetNames } from '@/components/pet-multi-select';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -43,6 +49,8 @@ import {
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+
+type CalendarGranularity = 'month' | 'week' | 'day';
 
 interface ClinicVetOption {
   user_id: number;
@@ -78,28 +86,80 @@ export function AppointmentCalendarView({
   onCancel,
   onAssignVet,
 }: AppointmentCalendarViewProps) {
+  const [granularity, setGranularity] = useState<CalendarGranularity>('month');
   const [selectedDateStr, setSelectedDateStr] = useState<string>(
     format(new Date(), 'yyyy-MM-dd')
   );
+  const [inlineStatusFilter, setInlineStatusFilter] = useState<string>('all');
+  const [inlineVetFilter, setInlineVetFilter] = useState<string>('all');
+  const [inlineClinicFilter, setInlineClinicFilter] = useState<string>('all');
   const [detailAppt, setDetailAppt] = useState<Appointment | null>(null);
   const [assigningVet, setAssigningVet] = useState(false);
+
+  const selectedDateObj = useMemo(() => {
+    const parsed = parseISO(selectedDateStr);
+    return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+  }, [selectedDateStr]);
+
+  const distinctClinics = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const a of appointments) {
+      if (a.clinic_id && a.clinic_name) {
+        map.set(String(a.clinic_id), a.clinic_name);
+      }
+    }
+    return Array.from(map.entries());
+  }, [appointments]);
+
+  const distinctVets = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const a of appointments) {
+      if (a.attending_vet_id && a.vet_name) {
+        map.set(String(a.attending_vet_id), a.vet_name);
+      }
+    }
+    return Array.from(map.entries());
+  }, [appointments]);
+
+  const filteredAppointments = useMemo(() => {
+    return appointments.filter((a) => {
+      if (inlineStatusFilter !== 'all' && a.status !== inlineStatusFilter) return false;
+      if (inlineClinicFilter !== 'all' && String(a.clinic_id) !== inlineClinicFilter) return false;
+      if (inlineVetFilter === 'unassigned' && a.attending_vet_id != null) return false;
+      if (
+        inlineVetFilter !== 'all' &&
+        inlineVetFilter !== 'unassigned' &&
+        String(a.attending_vet_id ?? '') !== inlineVetFilter
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [appointments, inlineStatusFilter, inlineClinicFilter, inlineVetFilter]);
 
   const monthStart = startOfMonth(monthDate);
   const monthEnd = endOfMonth(monthDate);
   const gridStart = startOfWeek(monthStart, { weekStartsOn: 0 });
   const gridEnd = endOfWeek(monthEnd, { weekStartsOn: 0 });
-  const days = eachDayOfInterval({ start: gridStart, end: gridEnd });
+  const monthDays = eachDayOfInterval({ start: gridStart, end: gridEnd });
+
+  const weekStart = startOfWeek(selectedDateObj, { weekStartsOn: 0 });
+  const weekEnd = endOfWeek(selectedDateObj, { weekStartsOn: 0 });
+  const weekDays = eachDayOfInterval({ start: weekStart, end: weekEnd });
 
   const appointmentsByDate = useMemo(() => {
     const map = new Map<string, Appointment[]>();
-    for (const appt of appointments) {
+    for (const appt of filteredAppointments) {
       const key = appt.schedule_date.slice(0, 10);
       const list = map.get(key) ?? [];
       list.push(appt);
       map.set(key, list);
     }
+    for (const [, list] of map) {
+      list.sort((a, b) => a.time_slot.localeCompare(b.time_slot));
+    }
     return map;
-  }, [appointments]);
+  }, [filteredAppointments]);
 
   const selectedDayAppointments = appointmentsByDate.get(selectedDateStr) ?? [];
 
@@ -116,38 +176,117 @@ export function AppointmentCalendarView({
     setSelectedDateStr(format(now, 'yyyy-MM-dd'));
   };
 
+  const handlePrev = () => {
+    if (granularity === 'month') {
+      const prev = subMonths(monthStart, 1);
+      onMonthChange(prev);
+      return;
+    }
+    if (granularity === 'week') {
+      const prev = subWeeks(selectedDateObj, 1);
+      setSelectedDateStr(format(prev, 'yyyy-MM-dd'));
+      if (!isSameMonth(prev, monthStart)) onMonthChange(startOfMonth(prev));
+      return;
+    }
+    const prev = subDays(selectedDateObj, 1);
+    setSelectedDateStr(format(prev, 'yyyy-MM-dd'));
+    if (!isSameMonth(prev, monthStart)) onMonthChange(startOfMonth(prev));
+  };
+
+  const handleNext = () => {
+    if (granularity === 'month') {
+      const next = addMonths(monthStart, 1);
+      onMonthChange(next);
+      return;
+    }
+    if (granularity === 'week') {
+      const next = addWeeks(selectedDateObj, 1);
+      setSelectedDateStr(format(next, 'yyyy-MM-dd'));
+      if (!isSameMonth(next, monthStart)) onMonthChange(startOfMonth(next));
+      return;
+    }
+    const next = addDays(selectedDateObj, 1);
+    setSelectedDateStr(format(next, 'yyyy-MM-dd'));
+    if (!isSameMonth(next, monthStart)) onMonthChange(startOfMonth(next));
+  };
+
+  const headerTitle =
+    granularity === 'month'
+      ? format(monthStart, 'MMMM yyyy')
+      : granularity === 'week'
+      ? `${format(weekStart, 'MMM d')} – ${format(weekEnd, 'MMM d, yyyy')}`
+      : format(selectedDateObj, 'EEEE, MMM d, yyyy');
+
   return (
     <div className="space-y-4">
       <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
         {/* Calendar Header Controls */}
-        <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 w-8 p-0 bg-white"
-              aria-label="Previous Month"
-              onClick={() => onMonthChange(subMonths(monthStart, 1))}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 w-8 p-0 bg-white"
-              aria-label="Next Month"
-              onClick={() => onMonthChange(addMonths(monthStart, 1))}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-            <h2 className="text-sm md:text-base font-bold text-slate-900 ml-1">
-              {format(monthStart, 'MMMM yyyy')}
-            </h2>
+        <div className="px-4 py-3 border-b border-slate-200 flex flex-col gap-3 bg-slate-50/70">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 w-8 p-0 bg-white"
+                aria-label="Previous Period"
+                onClick={handlePrev}
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 w-8 p-0 bg-white"
+                aria-label="Next Period"
+                onClick={handleNext}
+              >
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+              <h2 className="text-sm md:text-base font-bold text-slate-900 ml-1">
+                {headerTitle}
+              </h2>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* Month / Week / Day View Switcher */}
+              <div
+                role="group"
+                aria-label="Calendar view mode"
+                className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5"
+              >
+                {(['month', 'week', 'day'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setGranularity(mode)}
+                    className={cn(
+                      'px-2.5 py-1 rounded-md text-xs font-medium capitalize transition-colors cursor-pointer',
+                      granularity === mode
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-600 hover:bg-slate-50'
+                    )}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs bg-white"
+                onClick={handleTodayClick}
+              >
+                Today
+              </Button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-3 flex-wrap">
+          {/* Inline Calendar Legend + Preserved Local Filters */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
             <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
               <span className="inline-flex items-center gap-1">
                 <span className="h-2 w-2 rounded-full bg-amber-500" /> Pending
@@ -162,188 +301,362 @@ export function AppointmentCalendarView({
                 <span className="h-2 w-2 rounded-full bg-slate-400" /> Completed
               </span>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-11 sm:h-8 text-xs bg-white"
-              onClick={handleTodayClick}
-            >
-              Today
-            </Button>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Select value={inlineStatusFilter} onValueChange={setInlineStatusFilter}>
+                <SelectTrigger className="h-8 w-36 text-xs bg-white" aria-label="Filter calendar by status">
+                  <SelectValue placeholder="All Statuses" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Statuses</SelectItem>
+                  <SelectItem value="Pending">Pending</SelectItem>
+                  <SelectItem value="Confirmed">Confirmed</SelectItem>
+                  <SelectItem value="Checked-In">Checked-In</SelectItem>
+                  <SelectItem value="In-Consultation">In-Consultation</SelectItem>
+                  <SelectItem value="Completed">Completed</SelectItem>
+                  <SelectItem value="Cancelled">Cancelled</SelectItem>
+                </SelectContent>
+              </Select>
+
+              {distinctClinics.length > 1 && (
+                <Select value={inlineClinicFilter} onValueChange={setInlineClinicFilter}>
+                  <SelectTrigger className="h-8 w-44 text-xs bg-white" aria-label="Filter calendar by clinic">
+                    <SelectValue placeholder="All Clinics" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Clinics</SelectItem>
+                    {distinctClinics.map(([id, name]) => (
+                      <SelectItem key={id} value={id}>
+                        {name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+
+              {distinctVets.length > 0 && (
+                <Select value={inlineVetFilter} onValueChange={setInlineVetFilter}>
+                  <SelectTrigger className="h-8 w-44 text-xs bg-white" aria-label="Filter calendar by veterinarian">
+                    <SelectValue placeholder="All Veterinarians" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Veterinarians</SelectItem>
+                    <SelectItem value="unassigned">Unassigned</SelectItem>
+                    {distinctVets.map(([id, name]) => (
+                      <SelectItem key={id} value={id}>
+                        {name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Weekday Headers */}
-        <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500 text-center">
-          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
-            <div key={d} className="py-2">
-              {d}
+        {/* Month View */}
+        {granularity === 'month' && (
+          <>
+            <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500 text-center">
+              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
+                <div key={d} className="py-2">
+                  {d}
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
 
-        {/* Monthly Grid */}
-        <div className="grid grid-cols-7 divide-x divide-y divide-slate-100">
-          {days.map((day) => {
-            const iso = format(day, 'yyyy-MM-dd');
-            const dayAppts = appointmentsByDate.get(iso) ?? [];
-            const inMonth = isSameMonth(day, monthStart);
-            const selected = selectedDateStr === iso;
-            const today = isToday(day);
+            <div className="grid grid-cols-7 divide-x divide-y divide-slate-100">
+              {monthDays.map((day) => {
+                const iso = format(day, 'yyyy-MM-dd');
+                const dayAppts = appointmentsByDate.get(iso) ?? [];
+                const inMonth = isSameMonth(day, monthStart);
+                const selected = selectedDateStr === iso;
+                const today = isToday(day);
 
-            return (
-              <div
-                key={iso}
-                onClick={() => setSelectedDateStr(iso)}
-                className={cn(
-                  'min-h-[4.75rem] sm:min-h-[5.75rem] p-1.5 text-left flex flex-col justify-between transition-colors cursor-pointer hover:bg-emerald-50/40',
-                  !inMonth && 'bg-slate-50/60 text-slate-400',
-                  selected && 'bg-emerald-50/70 ring-2 ring-inset ring-emerald-500'
-                )}
-              >
-                <div className="flex items-center justify-between w-full">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedDateStr(iso);
-                    }}
-                    aria-label={`Select ${iso}`}
+                return (
+                  <div
+                    key={iso}
+                    onClick={() => setSelectedDateStr(iso)}
                     className={cn(
-                      'text-[11px] font-semibold w-6 h-6 rounded-full flex items-center justify-center cursor-pointer',
-                      today && 'bg-emerald-600 text-white font-bold',
-                      !today && selected && 'text-emerald-800 font-bold'
+                      'min-h-[4.75rem] sm:min-h-[5.75rem] p-1.5 text-left flex flex-col justify-between transition-colors cursor-pointer hover:bg-emerald-50/40',
+                      !inMonth && 'bg-slate-50/60 text-slate-400',
+                      selected && 'bg-emerald-50/70 ring-2 ring-inset ring-emerald-500'
                     )}
                   >
-                    {format(day, 'd')}
-                  </button>
-                  {dayAppts.length > 0 && (
-                    <span className="text-[11px] font-mono font-bold text-slate-500">
-                      {dayAppts.length}
-                    </span>
-                  )}
-                </div>
-
-                {dayAppts.length > 0 && (
-                  <div className="flex sm:hidden flex-wrap items-center gap-1 mt-1" aria-label={`${dayAppts.length} appointments`}>
-                    {dayAppts.slice(0, 4).map((a) => (
+                    <div className="flex items-center justify-between w-full">
                       <button
-                        key={a.appt_id}
                         type="button"
-                        aria-label={`${a.time_slot} ${a.pet_name ?? ''}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           setSelectedDateStr(iso);
-                          setDetailAppt(a);
                         }}
-                        title={`${a.time_slot} ${a.pet_name ?? ''}`}
+                        aria-label={`Select ${iso}`}
                         className={cn(
-                          'h-2.5 w-2.5 rounded-full shrink-0 cursor-pointer',
-                          STATUS_DOT_COLOR[a.status]
+                          'text-[11px] font-semibold w-6 h-6 rounded-full flex items-center justify-center cursor-pointer',
+                          today && 'bg-emerald-600 text-white font-bold',
+                          !today && selected && 'text-emerald-800 font-bold'
                         )}
-                      />
-                    ))}
-                    {dayAppts.length > 4 && (
-                      <span className="text-[10px] font-bold text-emerald-700">
-                        +{dayAppts.length - 4}
+                      >
+                        {format(day, 'd')}
+                      </button>
+                      {dayAppts.length > 0 && (
+                        <span className="text-[11px] font-mono font-bold text-slate-500">
+                          {dayAppts.length}
+                        </span>
+                      )}
+                    </div>
+
+                    {dayAppts.length > 0 && (
+                      <div className="flex sm:hidden flex-wrap items-center gap-1 mt-1" aria-label={`${dayAppts.length} appointments`}>
+                        {dayAppts.slice(0, 4).map((a) => (
+                          <button
+                            key={a.appt_id}
+                            type="button"
+                            aria-label={`${a.time_slot} ${formatAppointmentPetNames(a)}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedDateStr(iso);
+                              setDetailAppt(a);
+                            }}
+                            title={`${a.time_slot} ${formatAppointmentPetNames(a)}`}
+                            className={cn(
+                              'h-2.5 w-2.5 rounded-full shrink-0 cursor-pointer',
+                              STATUS_DOT_COLOR[a.status]
+                            )}
+                          />
+                        ))}
+                        {dayAppts.length > 4 && (
+                          <span className="text-[10px] font-bold text-emerald-700">
+                            +{dayAppts.length - 4}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="hidden sm:block space-y-0.5 w-full mt-1">
+                      {dayAppts.slice(0, 2).map((a) => (
+                        <button
+                          key={a.appt_id}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedDateStr(iso);
+                            setDetailAppt(a);
+                          }}
+                          className="w-full text-left flex items-center gap-1 rounded px-1 py-0.5 bg-white border border-slate-200/80 text-[11px] text-slate-700 truncate hover:border-emerald-400 cursor-pointer"
+                        >
+                          <span
+                            className={cn(
+                              'h-1.5 w-1.5 rounded-full shrink-0',
+                              STATUS_DOT_COLOR[a.status]
+                            )}
+                          />
+                          <span className="truncate font-medium">
+                            {a.time_slot} {formatAppointmentPetNames(a)}
+                          </span>
+                        </button>
+                      ))}
+                      {dayAppts.length > 2 && (
+                        <div className="text-[10px] font-semibold text-emerald-700 px-1">
+                          +{dayAppts.length - 2} more
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        {/* Week View */}
+        {granularity === 'week' && (
+          <div className="grid grid-cols-1 md:grid-cols-7 divide-y md:divide-y-0 md:divide-x divide-slate-200">
+            {weekDays.map((day) => {
+              const iso = format(day, 'yyyy-MM-dd');
+              const dayAppts = appointmentsByDate.get(iso) ?? [];
+              const selected = selectedDateStr === iso;
+              const today = isToday(day);
+              return (
+                <div
+                  key={iso}
+                  onClick={() => setSelectedDateStr(iso)}
+                  className={cn(
+                    'min-h-[10rem] p-2.5 space-y-2 cursor-pointer transition-colors',
+                    selected ? 'bg-emerald-50/40' : 'hover:bg-slate-50/70'
+                  )}
+                >
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        {format(day, 'EEE')}
+                      </span>
+                      <span
+                        className={cn(
+                          'text-xs font-bold w-6 h-6 rounded-full inline-flex items-center justify-center',
+                          today ? 'bg-emerald-600 text-white' : 'text-slate-900'
+                        )}
+                      >
+                        {format(day, 'd')}
+                      </span>
+                    </div>
+                    {dayAppts.length > 0 && (
+                      <span className="text-[10px] font-mono font-bold text-slate-500">
+                        {dayAppts.length}
                       </span>
                     )}
                   </div>
-                )}
 
-                <div className="hidden sm:block space-y-0.5 w-full mt-1">
-                  {dayAppts.slice(0, 2).map((a) => (
-                    <button
-                      key={a.appt_id}
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedDateStr(iso);
-                        setDetailAppt(a);
-                      }}
-                      className="w-full text-left flex items-center gap-1 rounded px-1 py-0.5 bg-white border border-slate-200/80 text-[11px] text-slate-700 truncate hover:border-emerald-400 cursor-pointer"
-                    >
-                      <span
-                        className={cn(
-                          'h-1.5 w-1.5 rounded-full shrink-0',
-                          STATUS_DOT_COLOR[a.status]
-                        )}
-                      />
-                      <span className="truncate font-medium">
-                        {a.time_slot} {a.pet_name}
-                      </span>
-                    </button>
-                  ))}
-                  {dayAppts.length > 2 && (
-                    <div className="text-[10px] font-semibold text-emerald-700 px-1">
-                      +{dayAppts.length - 2} more
+                  {dayAppts.length === 0 ? (
+                    <p className="text-[11px] text-slate-400 italic py-2">No visits</p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {dayAppts.map((a) => (
+                        <button
+                          key={a.appt_id}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedDateStr(iso);
+                            setDetailAppt(a);
+                          }}
+                          className="w-full text-left rounded-lg border border-slate-200 bg-white p-2 text-[11px] space-y-0.5 hover:border-emerald-400 cursor-pointer shadow-2xs"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-mono font-bold text-slate-800">
+                              {formatTimeDisplay(a.time_slot)}
+                            </span>
+                            <span className={cn('h-2 w-2 rounded-full', STATUS_DOT_COLOR[a.status])} />
+                          </div>
+                          <p className="font-semibold text-slate-900 truncate">{formatAppointmentPetNames(a)}</p>
+                          <p className="text-[10px] text-slate-500 truncate">
+                            {a.vet_name || a.service_type}
+                          </p>
+                        </button>
+                      ))}
                     </div>
                   )}
                 </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Day View */}
+        {granularity === 'day' && (
+          <div className="p-4 space-y-3">
+            {selectedDayAppointments.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl">
+                No appointments scheduled for {formatDateDisplay(selectedDateStr)} under active filters.
               </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Selected Day Schedule Panel */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-            <CalendarIcon className="h-3.5 w-3.5 text-emerald-600" />
-            Appointments on {formatDateDisplay(selectedDateStr)} ({selectedDayAppointments.length})
-          </h3>
-        </div>
-
-        {selectedDayAppointments.length === 0 ? (
-          <p className="text-xs text-slate-500 py-3">
-            No scheduled appointments on this date under current filters.
-          </p>
-        ) : (
-          <div className="space-y-2">
-            {selectedDayAppointments.map((appt) => (
-              <div
-                key={appt.appt_id}
-                className="p-3 rounded-lg border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:border-emerald-300 transition-colors"
-              >
-                <div className="space-y-0.5 text-xs">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono font-bold text-slate-800 bg-slate-100 px-2 py-0.5 rounded">
-                      {formatTimeDisplay(appt.time_slot)}
-                    </span>
-                    <span className="font-bold text-slate-900">
-                      {appt.pet_name} • {appt.service_type}
-                    </span>
-                    <AppointmentStatusBadge status={appt.status} />
+            ) : (
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                {selectedDayAppointments.map((appt) => (
+                  <div
+                    key={appt.appt_id}
+                    className="p-3.5 bg-white hover:bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="flex items-start gap-3">
+                      <span className="font-mono font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg shrink-0">
+                        {formatTimeDisplay(appt.time_slot)}
+                      </span>
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-slate-900">
+                            {formatAppointmentPetNames(appt)} • {appt.service_type}
+                          </span>
+                          <AppointmentStatusBadge status={appt.status} />
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          {appt.clinic_name}
+                          {appt.vet_name ? ` • Attending: ${appt.vet_name}` : ' • Vet: Unassigned'}
+                          {appt.owner_name ? ` • Owner: ${appt.owner_name}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-8 text-xs shrink-0"
+                      onClick={() => setDetailAppt(appt)}
+                    >
+                      Inspect Visit
+                    </Button>
                   </div>
-                  <p className="text-[11px] text-slate-500">
-                    Clinic: {appt.clinic_name}
-                    {appt.vet_name ? ` • Attending Vet: ${appt.vet_name}` : ' • Vet: Unassigned'}
-                  </p>
-                </div>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-8 text-xs shrink-0"
-                  onClick={() => setDetailAppt(appt)}
-                >
-                  View Details
-                </Button>
+                ))}
               </div>
-            ))}
+            )}
           </div>
         )}
       </div>
+
+      {/* Selected Day Schedule Panel (shown in Month/Week view) */}
+      {granularity !== 'day' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+              <CalendarIcon className="h-3.5 w-3.5 text-emerald-600" />
+              Appointments on {formatDateDisplay(selectedDateStr)} ({selectedDayAppointments.length})
+            </h3>
+            <button
+              type="button"
+              onClick={() => setGranularity('day')}
+              className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+            >
+              Open Day View →
+            </button>
+          </div>
+
+          {selectedDayAppointments.length === 0 ? (
+            <p className="text-xs text-slate-500 py-3">
+              No scheduled appointments on this date under current filters.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {selectedDayAppointments.map((appt) => (
+                <div
+                  key={appt.appt_id}
+                  className="p-3 rounded-lg border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:border-emerald-300 transition-colors"
+                >
+                  <div className="space-y-0.5 text-xs">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-mono font-bold text-slate-800 bg-slate-100 px-2 py-0.5 rounded">
+                        {formatTimeDisplay(appt.time_slot)}
+                      </span>
+                      <span className="font-bold text-slate-900">
+                        {formatAppointmentPetNames(appt)} • {appt.service_type}
+                      </span>
+                      <AppointmentStatusBadge status={appt.status} />
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Clinic: {appt.clinic_name}
+                      {appt.vet_name ? ` • Attending Vet: ${appt.vet_name}` : ' • Vet: Unassigned'}
+                    </p>
+                  </div>
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs shrink-0"
+                    onClick={() => setDetailAppt(appt)}
+                  >
+                    View Details
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Appointment Detail Modal */}
       <Dialog open={!!detailAppt} onOpenChange={(o) => !o && setDetailAppt(null)}>
         <DialogContent className="w-[min(calc(100vw-2rem),32rem)] max-h-[85dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
-              Appointment #{detailAppt?.appt_id} — {detailAppt?.pet_name}
+              Appointment #{detailAppt?.appt_id} — {detailAppt ? formatAppointmentPetNames(detailAppt) : ''}
             </DialogTitle>
           </DialogHeader>
 
@@ -358,6 +671,16 @@ export function AppointmentCalendarView({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 border border-slate-200 rounded-lg p-3">
+                {detailAppt.pet_names && detailAppt.pet_names.length > 1 && (
+                  <div className="sm:col-span-2">
+                    <span className="text-[10px] font-semibold uppercase text-slate-400 block">
+                      Patients ({detailAppt.pet_names.length})
+                    </span>
+                    <span className="font-semibold text-slate-800 block mt-0.5">
+                      {detailAppt.pet_names.join(', ')}
+                    </span>
+                  </div>
+                )}
                 <div>
                   <span className="text-[10px] font-semibold uppercase text-slate-400 block">
                     Clinic

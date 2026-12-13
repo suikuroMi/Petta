@@ -11,8 +11,18 @@ import type { Pet } from '@/types';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Combobox } from '@/components/ui/combobox';
+import { MultiSelect, joinCsvList, parseCsvList } from '@/components/ui/multi-select';
+import { UnitInput } from '@/components/ui/unit-input';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { useToast } from '@/components/ui/toast-provider';
 import { FieldError, FieldLabel, fieldErrorClass } from '@/components/ui/field-label';
 import { Badge } from '@/components/ui/badge';
+import {
+  COMMON_PET_ALLERGIES,
+  PET_SPECIES_OPTIONS,
+  getBreedOptionsForSpecies,
+} from '@/lib/constants/veterinary-catalog';
 import {
   Dialog,
   DialogContent,
@@ -64,8 +74,10 @@ const EMPTY_FORM: PetFormState = {
 
 export default function MyPetsPage() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingPet, setEditingPet] = useState<Pet | null>(null);
+  const [petToDelete, setPetToDelete] = useState<Pet | null>(null);
   const [formState, setFormState] = useState<PetFormState>(EMPTY_FORM);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -119,9 +131,11 @@ export default function MyPetsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['my-pets'] });
-      setSuccessMsg(
-        editingPet ? `Updated ${formState.name}'s profile.` : `Registered ${formState.name} successfully.`
-      );
+      const msg = editingPet
+        ? `Updated ${formState.name}'s profile.`
+        : `Registered ${formState.name} successfully.`;
+      setSuccessMsg(msg);
+      toast({ variant: 'success', title: msg });
       setIsModalOpen(false);
     },
     onError: (err) => {
@@ -135,9 +149,14 @@ export default function MyPetsPage() {
     },
     onSuccess: () => {
       setBannerError(null);
+      if (petToDelete) {
+        toast({ variant: 'info', title: `Removed ${petToDelete.name}'s profile` });
+      }
+      setPetToDelete(null);
       queryClient.invalidateQueries({ queryKey: ['my-pets'] });
     },
     onError: (err) => {
+      setPetToDelete(null);
       setBannerError(getApiErrorMessage(err, 'Could not delete pet profile'));
     },
   });
@@ -239,8 +258,9 @@ export default function MyPetsPage() {
                       size="icon"
                       variant="ghost"
                       className="h-8 w-8 hover:bg-red-50"
-                      onClick={() => deletePetMutation.mutate(pet.pet_id)}
+                      onClick={() => setPetToDelete(pet)}
                       title="Delete Pet Profile"
+                      aria-label={`Delete ${pet.name}`}
                     >
                       <Trash2 className="h-3.5 w-3.5 text-red-500" />
                     </Button>
@@ -336,24 +356,30 @@ export default function MyPetsPage() {
               <FieldError message={fieldErrors.name} />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <FieldLabel required>Species</FieldLabel>
-                <Select
+                <Combobox
                   value={formState.species}
-                  onValueChange={(val) => setFormState({ ...formState, species: val })}
-                >
-                  <SelectTrigger className={fieldErrorClass(Boolean(fieldErrors.species))}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Canine">Canine (Dog)</SelectItem>
-                    <SelectItem value="Feline">Feline (Cat)</SelectItem>
-                    <SelectItem value="Avian">Avian (Bird)</SelectItem>
-                    <SelectItem value="Rabbit">Rabbit</SelectItem>
-                    <SelectItem value="Other">Other</SelectItem>
-                  </SelectContent>
-                </Select>
+                  onChange={(val) => {
+                    const nextSpecies = val || 'Canine';
+                    const breedList = getBreedOptionsForSpecies(nextSpecies).map((b) => b.value);
+                    setFormState((prev) => ({
+                      ...prev,
+                      species: nextSpecies,
+                      breed:
+                        nextSpecies !== prev.species && !breedList.includes(prev.breed)
+                          ? ''
+                          : prev.breed,
+                    }));
+                  }}
+                  options={PET_SPECIES_OPTIONS}
+                  allowCustom
+                  customActionLabel="Use custom species"
+                  placeholder="Search species..."
+                  searchPlaceholder="Type dog, cat, bird..."
+                  invalid={Boolean(fieldErrors.species)}
+                />
                 <FieldError message={fieldErrors.species} />
               </div>
 
@@ -377,23 +403,29 @@ export default function MyPetsPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <FieldLabel required>Breed</FieldLabel>
-                <Input
+                <FieldLabel required>Breed ({formState.species})</FieldLabel>
+                <Combobox
                   value={formState.breed}
-                  onChange={(e) => setFormState({ ...formState, breed: e.target.value })}
-                  placeholder="e.g. Golden Retriever"
-                  className={fieldErrorClass(Boolean(fieldErrors.breed))}
+                  onChange={(val) => setFormState({ ...formState, breed: val })}
+                  options={getBreedOptionsForSpecies(formState.species)}
+                  allowCustom
+                  customActionLabel="Use breed"
+                  placeholder="Select or search breed..."
+                  searchPlaceholder={`Search ${formState.species} breeds...`}
+                  invalid={Boolean(fieldErrors.breed)}
                 />
                 <FieldError message={fieldErrors.breed} />
               </div>
 
               <div className="space-y-1">
-                <FieldLabel optional>Weight (kg)</FieldLabel>
-                <Input
-                  type="number"
+                <FieldLabel optional>Current Weight</FieldLabel>
+                <UnitInput
+                  unit="kg"
                   step="0.1"
+                  min="0.1"
+                  max="500"
                   value={formState.current_weight_kg}
                   disabled={Boolean(editingPet)}
                   onChange={(e) =>
@@ -411,11 +443,12 @@ export default function MyPetsPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <FieldLabel required>Date of Birth</FieldLabel>
                 <Input
                   type="date"
+                  max={new Date().toISOString().slice(0, 10)}
                   value={formState.date_of_birth}
                   onChange={(e) => setFormState({ ...formState, date_of_birth: e.target.value })}
                   className={fieldErrorClass(Boolean(fieldErrors.date_of_birth))}
@@ -436,10 +469,12 @@ export default function MyPetsPage() {
 
             <div className="space-y-1">
               <FieldLabel optional>Known Allergies</FieldLabel>
-              <Input
-                value={formState.allergies}
-                onChange={(e) => setFormState({ ...formState, allergies: e.target.value })}
-                placeholder="e.g. Chicken protein, sulfonamides, or None known"
+              <MultiSelect
+                values={parseCsvList(formState.allergies)}
+                onChange={(vals) => setFormState({ ...formState, allergies: joinCsvList(vals) })}
+                options={COMMON_PET_ALLERGIES}
+                exclusiveNoneValue="None Known"
+                placeholder="Select known allergies or add custom notes..."
               />
             </div>
 
@@ -458,6 +493,22 @@ export default function MyPetsPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(petToDelete)}
+        onOpenChange={(open) => {
+          if (!open) setPetToDelete(null);
+        }}
+        title={`Remove ${petToDelete?.name ?? 'pet'}?`}
+        description="Deleting a pet profile is only permitted when no clinical ledger entries exist. This action removes the pet from your active roster."
+        confirmLabel="Remove Pet"
+        loading={deletePetMutation.isPending}
+        onConfirm={() => {
+          if (petToDelete) {
+            deletePetMutation.mutate(petToDelete.pet_id);
+          }
+        }}
+      />
     </div>
   );
 }

@@ -680,6 +680,7 @@ describe('Milestone 3: Asymmetric Extraction, Cited Rules & Stateless Clinical S
       assert.deepEqual(mig.applied, [
         '001_clinical_intelligence_foundation',
         '002_system_enhancements',
+        '003_privacy_multipet_and_audit',
       ]);
 
       await pg.query(

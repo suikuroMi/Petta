@@ -6,6 +6,7 @@ import type {
   AlertCategory,
   AlertNotification,
   AlertReviewStatus,
+  AlertTargetRole,
   User,
 } from '@/types';
 
@@ -20,6 +21,7 @@ export class AlertServiceError extends Error {
 
 export interface CreateAlertInput {
   dedupeKey?: string | null;
+  targetRole?: AlertTargetRole | null;
   recipientUserId?: number | null;
   clinicId?: number | null;
   petId?: number | null;
@@ -40,11 +42,12 @@ const SEVERITY_WEIGHT: Record<AiFlagSeverity, number> = {
   low: 1,
 };
 
-/**
- * Creates a deduplicated alert record in `notification_records`.
- * If an unresolved alert (`open` or `acknowledged`) already exists with the same `dedupeKey`,
- * it updates the existing alert's message/severity if escalated rather than creating duplicates.
- */
+const AI_ALERT_CATEGORIES: AlertCategory[] = [
+  'critical_ai_medical',
+  'urgent_medical_concern',
+  'ai_moderation_review',
+];
+
 export async function createAlertNotification(
   txOrDb: DbExecutor,
   input: CreateAlertInput
@@ -77,23 +80,42 @@ export async function createAlertNotification(
              title = ?,
              message = ?,
              flag_id = COALESCE(?, flag_id),
+             target_role = COALESCE(?, target_role),
              updated_at = CURRENT_TIMESTAMP
          WHERE alert_id = ?`,
-        [nextSeverity, input.title, input.message, input.flagId ?? null, existingAlertId]
+        [
+          nextSeverity,
+          input.title,
+          input.message,
+          input.flagId ?? null,
+          input.targetRole ?? null,
+          existingAlertId,
+        ]
       );
 
       return { alertId: existingAlertId, created: false };
     }
   }
 
+  const resolvedTargetRole: AlertTargetRole | null =
+    input.targetRole ??
+    (AI_ALERT_CATEGORIES.includes(input.category)
+      ? 'admin'
+      : input.recipientUserId
+      ? 'owner'
+      : input.clinicId
+      ? 'clinic'
+      : null);
+
   const res = await txOrDb.run(
     `INSERT INTO notification_records (
-      dedupe_key, recipient_user_id, clinic_id, pet_id, appt_id,
+      dedupe_key, target_role, recipient_user_id, clinic_id, pet_id, appt_id,
       flag_id, session_id, assigned_user_id, category, severity,
       title, message, review_status, is_unresolved
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 1)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 1)`,
     [
       dedupeKey,
+      resolvedTargetRole,
       input.recipientUserId ?? null,
       input.clinicId ?? null,
       input.petId ?? null,
@@ -123,36 +145,45 @@ export async function listAlerts(
   dbOverride?: DbExecutor
 ): Promise<AlertNotification[]> {
   const db = dbOverride ?? (await getDb());
-  const clauses: string[] = [];
-  const params: Array<string | number> = [];
+  const clauses: string[] = [`nrs.dismissed_at IS NULL`];
+  const params: Array<string | number> = [actor.user_id];
 
   if (actor.role === 'owner') {
     clauses.push(
-      `(nr.recipient_user_id = ? OR nr.pet_id IN (SELECT pet_id FROM pets WHERE owner_id = ?))`
+      `(nr.recipient_user_id = ? OR (nr.recipient_user_id IS NULL AND nr.target_role = 'owner' AND nr.pet_id IN (SELECT pet_id FROM pets WHERE owner_id = ?)))`
     );
     params.push(actor.user_id, actor.user_id);
     clauses.push(`nr.category IN ('pending_appointment', 'clinic_update')`);
+    clauses.push(`(nr.target_role IS NULL OR nr.target_role = 'owner')`);
   } else if (actor.role === 'vet' || actor.role === 'staff') {
     const clinicIds = await getAssignedActiveClinicIds(db, actor);
     if (clinicIds.length === 0) return [];
     const placeholders = clinicIds.map(() => '?').join(', ');
+
+    // Vets and staff NEVER see AI moderation flags or AI medical alerts
+    clauses.push(`nr.category IN ('pending_appointment', 'clinic_update')`);
+    clauses.push(`(nr.recipient_user_id IS NULL OR nr.recipient_user_id = ?)`);
+    params.push(actor.user_id);
+
+    if (actor.role === 'vet') {
+      clauses.push(`(nr.target_role IS NULL OR nr.target_role IN ('vet', 'clinic'))`);
+      clauses.push(
+        `(nr.clinic_id IN (${placeholders}) OR nr.assigned_user_id = ? OR (nr.category = 'clinic_update' AND nr.clinic_id IS NULL))`
+      );
+      params.push(...clinicIds, actor.user_id);
+    } else {
+      clauses.push(`(nr.target_role IS NULL OR nr.target_role IN ('staff', 'clinic'))`);
+      clauses.push(
+        `(nr.clinic_id IN (${placeholders}) OR (nr.category = 'clinic_update' AND nr.clinic_id IS NULL))`
+      );
+      params.push(...clinicIds);
+    }
+  } else if (actor.role === 'admin') {
+    clauses.push(`(nr.recipient_user_id IS NULL OR nr.recipient_user_id = ?)`);
+    params.push(actor.user_id);
     clauses.push(
-      `(nr.clinic_id IN (${placeholders}) OR nr.assigned_user_id = ? OR (nr.category = 'clinic_update' AND nr.clinic_id IS NULL) OR (nr.clinic_id IS NULL AND nr.pet_id IN (
-        SELECT pet_id FROM appointments WHERE clinic_id IN (${placeholders})
-        UNION
-        SELECT pet_id FROM medical_records WHERE clinic_id IN (${placeholders})
-        UNION
-        SELECT pet_id FROM pet_weight_records WHERE clinic_id IN (${placeholders})
-      )))`
+      `(nr.target_role = 'admin' OR nr.category = 'ai_moderation_review' OR (nr.category = 'clinic_update' AND nr.recipient_user_id IS NULL))`
     );
-    clauses.push(
-      `(nr.category != 'ai_moderation_review' OR EXISTS (
-        SELECT 1 FROM ai_chat_flags acf
-        WHERE acf.flag_id = nr.flag_id
-          AND acf.category IN ('critical', 'urgent_medical_concern', 'medical_concern', 'misinformation_risk', 'needs_human_review')
-      ))`
-    );
-    params.push(...clinicIds, actor.user_id, ...clinicIds, ...clinicIds, ...clinicIds);
   }
 
   if (filters.status && filters.status !== 'all') {
@@ -186,15 +217,18 @@ export async function listAlerts(
     Math.max(1, Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.floor(parsedLimit) : 100)
   );
 
-  return db.all<AlertNotification>(
+  const rows = await db.all<AlertNotification & { recipient_is_read?: number | null }>(
     `SELECT
        nr.*,
+       COALESCE(nrs.is_read, 0) as recipient_is_read,
        c.clinic_name,
        p.name as pet_name,
        au.full_name as assigned_user_name,
        ack.full_name as acknowledged_by_name,
        res.full_name as resolved_by_name
      FROM notification_records nr
+     LEFT JOIN notification_recipient_states nrs
+       ON nrs.alert_id = nr.alert_id AND nrs.user_id = ?
      LEFT JOIN clinics c ON c.clinic_id = nr.clinic_id
      LEFT JOIN pets p ON p.pet_id = nr.pet_id
      LEFT JOIN users au ON au.user_id = nr.assigned_user_id
@@ -218,11 +252,72 @@ export async function listAlerts(
      LIMIT ?`,
     [...params, limit]
   );
+
+  return rows.map((r) => ({
+    ...r,
+    alert_id: Number(r.alert_id),
+    is_read: Boolean(r.recipient_is_read),
+  }));
+}
+
+async function upsertRecipientState(
+  tx: DbExecutor,
+  alertId: number,
+  userId: number,
+  updates: {
+    markRead?: boolean;
+    markAcknowledged?: boolean;
+    markDismissed?: boolean;
+  },
+  nowIso: string
+) {
+  const existingState = await tx.get<{ alert_id: number }>(
+    `SELECT alert_id FROM notification_recipient_states WHERE alert_id = ? AND user_id = ?`,
+    [alertId, userId]
+  );
+
+  if (!existingState) {
+    await tx.run(
+      `INSERT INTO notification_recipient_states (
+        alert_id, user_id, is_read, read_at, acknowledged_at, dismissed_at
+      ) VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        alertId,
+        userId,
+        updates.markRead || updates.markAcknowledged || updates.markDismissed ? 1 : 0,
+        updates.markRead || updates.markAcknowledged ? nowIso : null,
+        updates.markAcknowledged ? nowIso : null,
+        updates.markDismissed ? nowIso : null,
+      ]
+    );
+    return;
+  }
+
+  await tx.run(
+    `UPDATE notification_recipient_states
+     SET is_read = CASE WHEN ? = 1 THEN 1 ELSE is_read END,
+         read_at = CASE WHEN ? = 1 THEN COALESCE(read_at, ?) ELSE read_at END,
+         acknowledged_at = CASE WHEN ? = 1 THEN COALESCE(acknowledged_at, ?) ELSE acknowledged_at END,
+         dismissed_at = CASE WHEN ? = 1 THEN COALESCE(dismissed_at, ?) ELSE dismissed_at END,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE alert_id = ? AND user_id = ?`,
+    [
+      updates.markRead || updates.markAcknowledged || updates.markDismissed ? 1 : 0,
+      updates.markRead || updates.markAcknowledged ? 1 : 0,
+      nowIso,
+      updates.markAcknowledged ? 1 : 0,
+      nowIso,
+      updates.markDismissed ? 1 : 0,
+      nowIso,
+      alertId,
+      userId,
+    ]
+  );
 }
 
 export async function updateAlertStatus(
   alertId: number,
-  action: 'acknowledge' | 'resolve',
+  action: 'read' | 'acknowledge' | 'dismiss' | 'resolve',
   actor: User
 ): Promise<AlertNotification> {
   if (!['owner', 'vet', 'staff', 'admin'].includes(actor.role)) {
@@ -240,74 +335,98 @@ export async function updateAlertStatus(
   }
 
   if (actor.role === 'owner') {
-    if (action !== 'acknowledge') {
-      throw new AlertServiceError('Pet owners cannot resolve clinic or AI moderation alerts', 403);
+    if (action === 'resolve') {
+      throw new AlertServiceError('Pet owners cannot resolve clinic or operational alerts', 403);
     }
     if (!['pending_appointment', 'clinic_update'].includes(existing.category)) {
-      throw new AlertServiceError('This clinical alert requires clinic review', 403);
+      throw new AlertServiceError('This alert is not accessible to pet owners', 403);
+    }
+    if (existing.recipient_user_id && Number(existing.recipient_user_id) !== actor.user_id) {
+      throw new AlertServiceError('You can only update notifications addressed to your account', 403);
     }
     const ownsTarget =
       (existing.recipient_user_id && Number(existing.recipient_user_id) === actor.user_id) ||
-      (existing.pet_id ? await userCanAccessPet(db, actor, Number(existing.pet_id)) : false);
+      (existing.target_role === 'owner' &&
+        existing.pet_id &&
+        (await userCanAccessPet(db, actor, Number(existing.pet_id))));
     if (!ownsTarget) {
-      throw new AlertServiceError('You can only dismiss notices for your own account or pets', 403);
+      throw new AlertServiceError('You can only update notifications for your own account or pets', 403);
     }
-  } else if (actor.role !== 'admin') {
+  } else if (actor.role === 'vet' || actor.role === 'staff') {
+    if (AI_ALERT_CATEGORIES.includes(existing.category) || existing.target_role === 'admin') {
+      throw new AlertServiceError(
+        'AI moderation alerts are restricted to System Administrators',
+        403
+      );
+    }
+    if (existing.recipient_user_id && Number(existing.recipient_user_id) !== actor.user_id) {
+      throw new AlertServiceError('You cannot modify private notifications belonging to another user', 403);
+    }
+    if (existing.target_role && !['clinic', actor.role].includes(existing.target_role)) {
+      throw new AlertServiceError('This notification is not assigned to your role', 403);
+    }
     const clinicIds = await getAssignedActiveClinicIds(db, actor);
     if (clinicIds.length === 0) {
       throw new AlertServiceError('You do not have permission for alerts in this clinic', 403);
     }
-    if (existing.category === 'ai_moderation_review' && existing.flag_id) {
-      const linkedFlag = await db.get<{ category: string }>(
-        `SELECT category FROM ai_chat_flags WHERE flag_id = ?`,
-        [existing.flag_id]
-      );
-      if (
-        !linkedFlag ||
-        !['critical', 'urgent_medical_concern', 'medical_concern', 'misinformation_risk', 'needs_human_review'].includes(
-          linkedFlag.category
-        )
-      ) {
-        throw new AlertServiceError(
-          'Non-medical AI moderation alerts must be reviewed by a System Administrator',
-          403
-        );
-      }
-    } else if (existing.category === 'ai_moderation_review') {
-      throw new AlertServiceError(
-        'Non-medical AI moderation alerts must be reviewed by a System Administrator',
-        403
-      );
-    }
-
     const hasAccess = existing.clinic_id
       ? clinicIds.includes(Number(existing.clinic_id))
-      : existing.pet_id
-      ? await userCanAccessPet(db, actor, Number(existing.pet_id))
+      : existing.assigned_user_id
+      ? Number(existing.assigned_user_id) === actor.user_id
       : existing.category === 'clinic_update';
     if (!hasAccess) {
       throw new AlertServiceError('You do not have permission for alerts in this clinic', 403);
     }
+  } else if (actor.role === 'admin') {
+    if (existing.recipient_user_id && Number(existing.recipient_user_id) !== actor.user_id) {
+      throw new AlertServiceError('Cannot modify another user private notification', 403);
+    }
   }
 
-  if (existing.review_status === 'resolved') {
+  if ((action === 'acknowledge' || action === 'resolve') && existing.review_status === 'resolved') {
     throw new AlertServiceError('Resolved alerts are preserved in history and cannot be reopened', 409);
   }
 
   const nowIso = new Date().toISOString();
 
   await db.transaction(async (tx) => {
-    if (action === 'acknowledge') {
-      await tx.run(
-        `UPDATE notification_records
-         SET review_status = 'acknowledged',
-             acknowledged_by = COALESCE(acknowledged_by, ?),
-             acknowledged_at = COALESCE(acknowledged_at, ?),
-             updated_at = CURRENT_TIMESTAMP
-         WHERE alert_id = ?`,
-        [actor.user_id, nowIso, alertId]
+    if (action === 'read') {
+      await upsertRecipientState(tx, alertId, actor.user_id, { markRead: true }, nowIso);
+    } else if (action === 'dismiss') {
+      await upsertRecipientState(
+        tx,
+        alertId,
+        actor.user_id,
+        { markRead: true, markDismissed: true },
+        nowIso
       );
+    } else if (action === 'acknowledge') {
+      await upsertRecipientState(
+        tx,
+        alertId,
+        actor.user_id,
+        { markRead: true, markAcknowledged: true },
+        nowIso
+      );
+      if (actor.role !== 'owner' && existing.review_status === 'open') {
+        await tx.run(
+          `UPDATE notification_records
+           SET review_status = 'acknowledged',
+               acknowledged_by = COALESCE(acknowledged_by, ?),
+               acknowledged_at = COALESCE(acknowledged_at, ?),
+               updated_at = CURRENT_TIMESTAMP
+           WHERE alert_id = ?`,
+          [actor.user_id, nowIso, alertId]
+        );
+      }
     } else {
+      await upsertRecipientState(
+        tx,
+        alertId,
+        actor.user_id,
+        { markRead: true, markAcknowledged: true },
+        nowIso
+      );
       await tx.run(
         `UPDATE notification_records
          SET review_status = 'resolved',
@@ -320,40 +439,45 @@ export async function updateAlertStatus(
          WHERE alert_id = ?`,
         [actor.user_id, nowIso, actor.user_id, nowIso, alertId]
       );
-    }
 
-    await recordAuditLog(tx, {
-      recordType: 'alert_notification',
-      recordId: alertId,
-      action: action === 'acknowledge' ? 'alert_acknowledged' : 'alert_resolved',
-      previousValue: { review_status: existing.review_status },
-      newValue: {
-        review_status: action === 'acknowledge' ? 'acknowledged' : 'resolved',
-      },
-      actor,
-      clinicId: existing.clinic_id ?? null,
-      petId: existing.pet_id ?? null,
-    });
+      await recordAuditLog(tx, {
+        recordType: 'alert_notification',
+        recordId: alertId,
+        action: 'alert_resolved',
+        previousValue: { review_status: existing.review_status },
+        newValue: { review_status: 'resolved' },
+        actor,
+        clinicId: existing.clinic_id ?? null,
+        petId: existing.pet_id ?? null,
+      });
+    }
   });
 
-  const updated = await db.get<AlertNotification>(
+  const updated = await db.get<AlertNotification & { recipient_is_read?: number | null }>(
     `SELECT
        nr.*,
+       COALESCE(nrs.is_read, 0) as recipient_is_read,
        c.clinic_name,
        p.name as pet_name,
        au.full_name as assigned_user_name,
        ack.full_name as acknowledged_by_name,
        res.full_name as resolved_by_name
      FROM notification_records nr
+     LEFT JOIN notification_recipient_states nrs
+       ON nrs.alert_id = nr.alert_id AND nrs.user_id = ?
      LEFT JOIN clinics c ON c.clinic_id = nr.clinic_id
      LEFT JOIN pets p ON p.pet_id = nr.pet_id
      LEFT JOIN users au ON au.user_id = nr.assigned_user_id
      LEFT JOIN users ack ON ack.user_id = nr.acknowledged_by
      LEFT JOIN users res ON res.user_id = nr.resolved_by
      WHERE nr.alert_id = ?`,
-    [alertId]
+    [actor.user_id, alertId]
   );
 
   if (!updated) throw new AlertServiceError('Failed to reload alert notification', 500);
-  return updated;
+  return {
+    ...updated,
+    alert_id: Number(updated.alert_id),
+    is_read: Boolean(updated.recipient_is_read),
+  };
 }

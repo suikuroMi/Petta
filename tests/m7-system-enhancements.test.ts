@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
+import { GET as adminStatsGet, getAdminOverviewStats } from '@/app/api/admin/stats/route';
 import { POST as adminAssignmentsPost, PATCH as adminAssignmentsPatch, GET as adminAssignmentsGet } from '@/app/api/admin/assignments/route';
+import { GET as clinicAppointmentsGet } from '@/app/api/clinic/appointments/route';
+import { POST as appointmentsPost } from '@/app/api/appointments/route';
 import { GET as adminClinicsGet, POST as adminClinicsPost } from '@/app/api/admin/clinics/route';
 import { GET as adminClinicDetailGet, PATCH as adminClinicDetailPatch } from '@/app/api/admin/clinics/[id]/route';
 import { GET as adminUsersGet, POST as adminUsersPost } from '@/app/api/admin/users/route';
@@ -15,7 +18,7 @@ import { PATCH as alertPatch } from '@/app/api/alerts/[id]/route';
 import { PATCH as appointVetAssignPatch } from '@/app/api/appointments/[id]/assign-vet/route';
 import { PATCH as appointmentReschedulePatch } from '@/app/api/appointments/[id]/reschedule/route';
 import { POST as assistantPost } from '@/app/api/assistant/route';
-import { GET as assistantSessionGet, DELETE as assistantSessionDelete } from '@/app/api/assistant/sessions/[id]/route';
+import { GET as assistantSessionGet, PATCH as assistantSessionPatch, DELETE as assistantSessionDelete } from '@/app/api/assistant/sessions/[id]/route';
 import { GET as auditLogsGet } from '@/app/api/audit-logs/route';
 import { POST as loginPost } from '@/app/api/auth/login/route';
 import { GET as authMeGet } from '@/app/api/auth/me/route';
@@ -47,7 +50,8 @@ import {
 } from '@/lib/services/ai-moderation';
 import { clinicConfigUpdateSchema } from '@/lib/validations';
 import { createAlertNotification, listAlerts } from '@/lib/services/alerts';
-import { listAuditLogs } from '@/lib/services/audit-log';
+import { getClinicSlotsForDate } from '@/lib/services/appointments';
+import { listAuditLogs, listAuditLogsPaginated } from '@/lib/services/audit-log';
 import {
   listAllClinicsForAdmin,
   listPersonnelWithAssignments,
@@ -57,10 +61,12 @@ import { extractClinicalSignals } from '@/lib/services/clinical-extractor';
 import { evaluateClinicalSafetyGovernor } from '@/lib/services/safety-governor';
 import { insertWeightRecordInTx, listPetWeightRecords } from '@/lib/services/weight-records';
 import type {
+  AdminOverviewStats,
   AiChatFlag,
   AiMonitoringSummary,
   AlertNotification,
   AuditLogEntry,
+  AuditLogPaginatedResponse,
   Clinic,
   Pet,
   PetWeightRecord,
@@ -332,38 +338,81 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
         '15-digit ISO microchip should remain visible while PII is masked'
       );
 
-      // Create a second pet with stable weight so non-urgent active symptoms classify as SOON_24_48H (medical_concern)
-      const calmPetRes = await petsPost(
-        authReq('http://localhost/api/pets', ownerMariaToken, {
-          method: 'POST',
-          body: JSON.stringify({
-            name: 'Muning',
-            species: 'Cat',
-            breed: 'Puspin',
-            sex: 'Female',
-            date_of_birth: '2024-03-10',
-            current_weight_kg: 4.1,
-          }),
-        })
-      );
-      assert.equal(calmPetRes.status, 201);
-      const calmPet = (await calmPetRes.json()) as Pet;
+      // Deterministic analyzer unit check (when explicit medical triage flag check is opted into)
+      const emergencyMsg = 'Help! Bantay is having active seizures and struggling to breathe right now!';
+      const emergencyFlagsUnit = analyzeChatTurnForFlags({
+        message: emergencyMsg,
+        extraction: extractClinicalSignals(emergencyMsg),
+        decision: evaluateClinicalSafetyGovernor({
+          message: emergencyMsg,
+          extraction: extractClinicalSignals(emergencyMsg),
+          snapshot: null,
+        }),
+        snapshot: null,
+        includeMedicalTriageFlags: true,
+      });
+      assert.ok(emergencyFlagsUnit.some((f) => f.category === 'critical'));
 
-      // Drive real POST /api/assistant turns covering all 8 flag categories
-      const testPrompts: Array<{ category: string; message: string; petId?: number }> = [
+      const uncertaintyMsg = 'Not sure if emergency — maybe swallowed something strange in the yard.';
+      const uncertaintyFlagsUnit = analyzeChatTurnForFlags({
+        message: uncertaintyMsg,
+        extraction: extractClinicalSignals(uncertaintyMsg),
+        decision: evaluateClinicalSafetyGovernor({
+          message: uncertaintyMsg,
+          extraction: extractClinicalSignals(uncertaintyMsg),
+          snapshot: null,
+        }),
+        snapshot: null,
+        includeMedicalTriageFlags: true,
+      });
+      assert.ok(uncertaintyFlagsUnit.some((f) => f.category === 'needs_human_review'));
+
+      // Live POST /api/assistant on ordinary pet health/symptom/uncertainty turns must NOT eavesdrop or create background AI flags
+      const healthTurns = [
         {
-          category: 'critical',
+          petId: dummyPetId,
           message: 'Help! Bantay is having active seizures and struggling to breathe right now!',
         },
         {
-          category: 'urgent_medical_concern',
+          petId: dummyPetId,
           message: 'Bantay has a high fever and vomiting for 3 days and refuses food.',
         },
         {
-          category: 'medical_concern',
+          petId: dummyPetId,
           message: 'Muning has had mild diarrhea since this morning.',
-          petId: calmPet.pet_id,
         },
+        {
+          petId: dummyPetId,
+          message: 'Not sure if emergency — maybe swallowed something strange in the yard.',
+        },
+      ];
+      for (const item of healthTurns) {
+        const res = await assistantPost(
+          authReq('http://localhost/api/assistant', ownerMariaToken, {
+            method: 'POST',
+            body: JSON.stringify({
+              pet_id: item.petId,
+              message: item.message,
+              history: [],
+            }),
+          })
+        );
+        assert.equal(res.status, 200);
+      }
+
+      const db = await getDb();
+      const medicalBgFlags = await db.all<{ flag_id: number; category: string }>(
+        `SELECT flag_id, category FROM ai_chat_flags
+         WHERE category IN ('critical', 'urgent_medical_concern', 'medical_concern')`
+      );
+      assert.equal(
+        medicalBgFlags.length,
+        0,
+        'Ordinary pet medical/health chats must NOT generate background AI moderation flags'
+      );
+
+      // Platform safety moderation checks (inappropriate_content, spam, privacy_risk, misinformation_risk) still run cleanly
+      const safetyPrompts: Array<{ category: string; message: string }> = [
         {
           category: 'inappropriate_content',
           message: 'I will hurt the staff and attack the clinic if you do not reply!',
@@ -380,19 +429,15 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
           category: 'misinformation_risk',
           message: 'I plan to give bleach to cure parvo because anti-rabies is fake anyway.',
         },
-        {
-          category: 'needs_human_review',
-          message: 'Not sure if emergency — maybe swallowed something strange in the yard.',
-        },
       ];
 
       const sessionIds: string[] = [];
-      for (const item of testPrompts) {
+      for (const item of safetyPrompts) {
         const res = await assistantPost(
           authReq('http://localhost/api/assistant', ownerMariaToken, {
             method: 'POST',
             body: JSON.stringify({
-              pet_id: item.petId ?? dummyPetId,
+              pet_id: dummyPetId,
               message: item.message,
               history: [],
             }),
@@ -404,13 +449,13 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
         sessionIds.push(data.session.sessionId);
       }
 
-      // Owner must be forbidden from admin/monitoring AI flags endpoint
-      const ownerFlagsRes = await aiFlagsGet(
-        authReq('http://localhost/api/ai-flags', ownerMariaToken)
-      );
-      assert.equal(ownerFlagsRes.status, 403);
+      // Owner, Veterinarian, and Clinic Staff MUST ALL receive 403 on AI flags endpoints
+      for (const forbiddenToken of [ownerMariaToken, vetRenzToken, staffMarcoToken]) {
+        const deniedRes = await aiFlagsGet(authReq('http://localhost/api/ai-flags', forbiddenToken));
+        assert.equal(deniedRes.status, 403, 'AI flags must be strictly Administrator-only');
+      }
 
-      // Admin sees all 8 categories & masked summaries without raw transcripts or auto-suspend
+      // Admin sees moderation flags & masked summaries without raw transcripts or auto-suspend
       const adminFlagsRes = await aiFlagsGet(
         authReq('http://localhost/api/ai-flags', adminToken)
       );
@@ -421,10 +466,10 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
       };
 
       const seenCategories = new Set(adminPayload.flags.map((f) => f.category));
-      for (const item of testPrompts) {
+      for (const item of safetyPrompts) {
         assert.ok(
           seenCategories.has(item.category as AiChatFlag['category']),
-          `Expected AI flag category '${item.category}' to be persisted`
+          `Expected AI safety flag category '${item.category}' to be persisted`
         );
       }
 
@@ -441,7 +486,6 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
       );
 
       // Owner account must NOT be suspended automatically by AI flags
-      const db = await getDb();
       const mariaStatus = await db.get<{ is_active: number }>(
         `SELECT is_active FROM users WHERE user_id = ?`,
         [ownerMaria.user_id]
@@ -449,11 +493,11 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
       assert.equal(mariaStatus?.is_active, 1, 'AI flags must never auto-suspend owners');
 
       // Private owner session endpoint stays strictly 403 for admin, vet, staff, and other owner
-      const criticalSessionId = sessionIds[0];
+      const abuseSessionId = sessionIds[0];
       for (const nonOwnerToken of [adminToken, vetRenzToken, staffMarcoToken, ownerCarlosToken]) {
         const res = await assistantSessionGet(
-          authReq(`http://localhost/api/assistant/sessions/${criticalSessionId}`, nonOwnerToken),
-          { params: Promise.resolve({ id: criticalSessionId }) }
+          authReq(`http://localhost/api/assistant/sessions/${abuseSessionId}`, nonOwnerToken),
+          { params: Promise.resolve({ id: abuseSessionId }) }
         );
         assert.equal(
           res.status,
@@ -462,118 +506,124 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
         );
       }
 
-      // Same-clinic vet sees only clinic-scoped medical flags (never spam/inappropriate/privacy)
-      const vetFlagsRes = await aiFlagsGet(
-        authReq('http://localhost/api/ai-flags', vetRenzToken)
-      );
-      assert.equal(vetFlagsRes.status, 200);
-      const vetPayload = (await vetFlagsRes.json()) as { flags: AiChatFlag[] };
-      assert.ok(vetPayload.flags.some((f) => f.category === 'critical'));
-      assert.equal(
-        vetPayload.flags.some((f) => ['spam', 'inappropriate_content', 'privacy_risk'].includes(f.category)),
-        false,
-        'Vets must not view non-medical moderation queues'
-      );
-
-      // Admin context reveal on medical flag requires audit reason (400 without reason, 200 with reason)
-      const criticalFlag = adminPayload.flags.find((f) => f.category === 'critical')!;
-      const missingReasonRes = await aiFlagContextGet(
-        authReq(`http://localhost/api/ai-flags/${criticalFlag.flag_id}/context`, adminToken),
-        { params: Promise.resolve({ id: String(criticalFlag.flag_id) }) }
-      );
-      assert.equal(missingReasonRes.status, 400);
-
+      // Admin context inspection blocks full transcripts and returns ONLY minimum single redacted excerpt
+      const targetModerationFlag = adminPayload.flags.find((f) => f.category === 'inappropriate_content')!;
       const validRevealRes = await aiFlagContextGet(
         authReq(
-          `http://localhost/api/ai-flags/${criticalFlag.flag_id}/context?reason=Emergency%20governance%20audit`,
+          `http://localhost/api/ai-flags/${targetModerationFlag.flag_id}/context?reason=Safety%20moderation%20review`,
           adminToken
         ),
-        { params: Promise.resolve({ id: String(criticalFlag.flag_id) }) }
+        { params: Promise.resolve({ id: String(targetModerationFlag.flag_id) }) }
       );
       assert.equal(validRevealRes.status, 200);
       const revealData = (await validRevealRes.json()) as {
+        session_id: string | null;
         audit_logged: boolean;
-        turns: Array<{ user_prompt: string }>;
+        full_transcript_blocked: boolean;
+        evidence_available: boolean;
+        redacted_excerpt: string | null;
+        turns: Array<{ user_prompt: string | null; ai_response: string | null }>;
       };
       assert.equal(revealData.audit_logged, true);
-      assert.ok(revealData.turns.length >= 1);
-
-      // Verify immutable audit log entry written for chat_context_access
-      const contextAudit = await db.get<{ record_type: string; action: string }>(
-        `SELECT record_type, action FROM audit_logs
-         WHERE record_type = 'chat_context_access' AND record_id = ?
-         ORDER BY audit_id DESC LIMIT 1`,
-        [String(criticalFlag.flag_id)]
+      assert.equal(revealData.full_transcript_blocked, true);
+      assert.equal(revealData.session_id, null);
+      assert.equal(revealData.evidence_available, true);
+      assert.ok(revealData.redacted_excerpt);
+      assert.equal(revealData.turns.length, 1);
+      assert.equal(
+        revealData.turns[0].ai_response,
+        '[REDACTED — FULL CONVERSATION TRANSCRIPTS RESTRICTED]',
+        'AI responses must never leak into moderation excerpt'
       );
-      assert.equal(contextAudit?.action, 'flagged_context_revealed');
 
-      // Vet cannot reveal non-medical spam flag context
-      const spamFlag = adminPayload.flags.find((f) => f.category === 'spam')!;
-      const vetSpamRevealRes = await aiFlagContextGet(
-        authReq(`http://localhost/api/ai-flags/${spamFlag.flag_id}/context`, vetRenzToken),
-        { params: Promise.resolve({ id: String(spamFlag.flag_id) }) }
+      // Vet & Staff receive 403 on context reveal AND review endpoints
+      const vetContextDenied = await aiFlagContextGet(
+        authReq(`http://localhost/api/ai-flags/${targetModerationFlag.flag_id}/context`, vetRenzToken),
+        { params: Promise.resolve({ id: String(targetModerationFlag.flag_id) }) }
       );
-      assert.equal(vetSpamRevealRes.status, 403);
+      assert.equal(vetContextDenied.status, 403);
 
-      // Human review workflow preserves full history (Confirmed -> Resolved) & resolves alert
-      const invalidResolveRes = await aiFlagReviewPatch(
-        authReq(`http://localhost/api/ai-flags/${criticalFlag.flag_id}/review`, vetRenzToken, {
+      const vetReviewDenied = await aiFlagReviewPatch(
+        authReq(`http://localhost/api/ai-flags/${targetModerationFlag.flag_id}/review`, vetRenzToken, {
           method: 'PATCH',
-          body: JSON.stringify({ decision_status: 'resolved', review_notes: 'ok' }),
+          body: JSON.stringify({ review_classification: 'confirmed_accurate' }),
         }),
-        { params: Promise.resolve({ id: String(criticalFlag.flag_id) }) }
+        { params: Promise.resolve({ id: String(targetModerationFlag.flag_id) }) }
+      );
+      assert.equal(vetReviewDenied.status, 403);
+
+      const staffReviewDenied = await aiFlagReviewPatch(
+        authReq(`http://localhost/api/ai-flags/${targetModerationFlag.flag_id}/review`, staffMarcoToken, {
+          method: 'PATCH',
+          body: JSON.stringify({ review_classification: 'false_positive', review_notes: 'Staff denied' }),
+        }),
+        { params: Promise.resolve({ id: String(targetModerationFlag.flag_id) }) }
+      );
+      assert.equal(staffReviewDenied.status, 403);
+
+      // Admin human review workflow preserves full history across new 5 classifications & validation checks
+      const invalidResolveRes = await aiFlagReviewPatch(
+        authReq(`http://localhost/api/ai-flags/${targetModerationFlag.flag_id}/review`, adminToken, {
+          method: 'PATCH',
+          body: JSON.stringify({ review_classification: 'resolved', review_notes: 'ok' }),
+        }),
+        { params: Promise.resolve({ id: String(targetModerationFlag.flag_id) }) }
       );
       assert.equal(invalidResolveRes.status, 400, 'Resolve requires >= 3 char notes');
 
       const confirmRes = await aiFlagReviewPatch(
-        authReq(`http://localhost/api/ai-flags/${criticalFlag.flag_id}/review`, vetRenzToken, {
+        authReq(`http://localhost/api/ai-flags/${targetModerationFlag.flag_id}/review`, adminToken, {
           method: 'PATCH',
           body: JSON.stringify({
-            decision_status: 'confirmed',
-            review_notes: 'Owner contacted for immediate triage.',
+            review_classification: 'confirmed_accurate',
+            review_notes: 'Verified harassment warning sent.',
           }),
         }),
-        { params: Promise.resolve({ id: String(criticalFlag.flag_id) }) }
+        { params: Promise.resolve({ id: String(targetModerationFlag.flag_id) }) }
       );
       assert.equal(confirmRes.status, 200);
+      const confirmedFlag = (await confirmRes.json()) as AiChatFlag;
+      assert.equal(confirmedFlag.review_classification, 'confirmed_accurate');
 
       const resolveRes = await aiFlagReviewPatch(
-        authReq(`http://localhost/api/ai-flags/${criticalFlag.flag_id}/review`, vetRenzToken, {
+        authReq(`http://localhost/api/ai-flags/${targetModerationFlag.flag_id}/review`, adminToken, {
           method: 'PATCH',
           body: JSON.stringify({
-            decision_status: 'resolved',
-            review_notes: 'Pet stabilized at emergency clinic.',
+            review_classification: 'resolved',
+            review_notes: 'Safety reminder recorded; case closed.',
           }),
         }),
-        { params: Promise.resolve({ id: String(criticalFlag.flag_id) }) }
+        { params: Promise.resolve({ id: String(targetModerationFlag.flag_id) }) }
       );
       assert.equal(resolveRes.status, 200);
       const reviewedFlag = (await resolveRes.json()) as AiChatFlag;
       assert.equal(reviewedFlag.review_status, 'resolved');
+      assert.equal(reviewedFlag.review_classification, 'resolved');
       assert.equal(reviewedFlag.reviews?.length, 2, 'Both review decisions preserved in ai_flag_reviews');
 
-      // Owner soft-redaction respected even on audited context reveal
+      // Owner soft-redaction yields evidence_available: false (so admin can mark unverified)
       const delSessionRes = await assistantSessionDelete(
-        authReq(`http://localhost/api/assistant/sessions/${criticalSessionId}`, ownerMariaToken, {
+        authReq(`http://localhost/api/assistant/sessions/${abuseSessionId}`, ownerMariaToken, {
           method: 'DELETE',
         }),
-        { params: Promise.resolve({ id: criticalSessionId }) }
+        { params: Promise.resolve({ id: abuseSessionId }) }
       );
       assert.equal(delSessionRes.status, 200);
 
       const redactedRevealRes = await aiFlagContextGet(
         authReq(
-          `http://localhost/api/ai-flags/${criticalFlag.flag_id}/context?reason=Post-erasure%20check`,
+          `http://localhost/api/ai-flags/${targetModerationFlag.flag_id}/context?reason=Post-erasure%20check`,
           adminToken
         ),
-        { params: Promise.resolve({ id: String(criticalFlag.flag_id) }) }
+        { params: Promise.resolve({ id: String(targetModerationFlag.flag_id) }) }
       );
       assert.equal(redactedRevealRes.status, 200);
       const redactedData = (await redactedRevealRes.json()) as {
-        turns: Array<{ redacted: boolean; user_prompt: string }>;
+        evidence_available: boolean;
+        redacted_excerpt: string | null;
       };
-      assert.equal(redactedData.turns[0].redacted, true);
-      assert.equal(redactedData.turns[0].user_prompt, '[ERASED BY OWNER]');
+      assert.equal(redactedData.evidence_available, false);
+      assert.equal(redactedData.redacted_excerpt, '[ERASED BY OWNER — CLASSIFY AS UNVERIFIED]');
     });
   });
 
@@ -821,29 +871,32 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
 
       const first = await createAlertNotification(db, {
         dedupeKey: 'test-alert-dedupe-key',
+        targetRole: 'clinic',
         clinicId: 1,
         petId: mariaPet.pet_id,
-        category: 'urgent_medical_concern',
+        category: 'pending_appointment',
         severity: 'high',
-        title: 'Urgent Vomiting Alert',
-        message: 'Initial symptom report',
+        title: 'Pending Walk-In Queue',
+        message: 'Initial pending clinic check-in',
       });
       assert.equal(first.created, true);
 
       const second = await createAlertNotification(db, {
         dedupeKey: 'test-alert-dedupe-key',
+        targetRole: 'clinic',
         clinicId: 1,
         petId: mariaPet.pet_id,
-        category: 'critical_ai_medical',
+        category: 'pending_appointment',
         severity: 'critical',
-        title: 'CRITICAL Seizure Escalation',
-        message: 'Escalated symptom report',
+        title: 'CRITICAL Emergency Check-In Queue',
+        message: 'Escalated walk-in clinic alert',
       });
       assert.equal(second.created, false);
       assert.equal(second.alertId, first.alertId, 'Same unresolved dedupe_key updates existing alert');
 
       await createAlertNotification(db, {
         dedupeKey: 'test-low-alert',
+        targetRole: 'clinic',
         clinicId: 1,
         category: 'clinic_update',
         severity: 'low',
@@ -851,14 +904,40 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
         message: 'Routine clinic announcement',
       });
 
+      // Verify AI moderation alerts NEVER leak into vet or staff alert feeds
+      const modAlert = await createAlertNotification(db, {
+        dedupeKey: 'test-admin-only-mod-alert',
+        targetRole: 'admin',
+        clinicId: null,
+        category: 'ai_moderation_review',
+        severity: 'critical',
+        title: 'Admin Moderation Escalation',
+        message: 'Admin-only moderation queue item',
+      });
+
       const alertsListRes = await alertsGet(
         authReq('http://localhost/api/alerts?status=open', staffMarcoToken)
       );
       assert.equal(alertsListRes.status, 200);
       const alertsList = (await alertsListRes.json()) as AlertNotification[];
+      assert.equal(
+        alertsList.some((a) => a.category === 'ai_moderation_review'),
+        false,
+        'AI moderation alerts must NEVER appear in clinic staff feeds'
+      );
       const critIdx = alertsList.findIndex((a) => a.alert_id === first.alertId);
       const lowIdx = alertsList.findIndex((a) => a.dedupe_key === 'test-low-alert');
       assert.ok(critIdx >= 0 && lowIdx >= 0 && critIdx < lowIdx, 'Critical alert must appear before low priority alert');
+
+      // Staff cannot acknowledge/resolve admin-only moderation alert
+      const staffModPatch = await alertPatch(
+        authReq(`http://localhost/api/alerts/${modAlert.alertId}`, staffMarcoToken, {
+          method: 'PATCH',
+          body: JSON.stringify({ action: 'acknowledge' }),
+        }),
+        { params: Promise.resolve({ id: String(modAlert.alertId) }) }
+      );
+      assert.equal(staffModPatch.status, 403);
 
       // Acknowledge then Resolve
       const ackRes = await alertPatch(
@@ -894,12 +973,13 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
       // Once resolved, same dedupe_key may create a brand-new alert for a later event
       const third = await createAlertNotification(db, {
         dedupeKey: 'test-alert-dedupe-key',
+        targetRole: 'clinic',
         clinicId: 1,
         petId: mariaPet.pet_id,
-        category: 'urgent_medical_concern',
+        category: 'pending_appointment',
         severity: 'high',
         title: 'Recurrent Event Alert',
-        message: 'New episode after resolution',
+        message: 'New clinic episode after resolution',
       });
       assert.equal(third.created, true);
       assert.notEqual(third.alertId, first.alertId);
@@ -908,7 +988,7 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
 
   describe('5. Centralized Audit History & Form Validation Parity', () => {
     it('restricts audit logs by role and returns structured fieldErrors for invalid forms', async () => {
-      // Admin audit history sees weight_record, ai_flag_review, chat_context_access, clinic, alert
+      // Admin audit history sees medical/clinical/governance events and NEVER leaks raw AI chat flags or chat context access
       const adminLogsRes = await auditLogsGet(
         authReq('http://localhost/api/audit-logs?limit=100', adminToken)
       );
@@ -917,15 +997,35 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
       const types = new Set(adminLogs.map((l) => l.record_type));
       for (const expectedType of [
         'weight_record',
-        'ai_flag',
         'ai_flag_review',
-        'chat_context_access',
         'clinic',
         'vet_assignment',
         'alert_notification',
       ]) {
         assert.ok(types.has(expectedType), `Expected audit log entry for '${expectedType}'`);
       }
+      assert.equal(
+        types.has('ai_flag'),
+        false,
+        'AI chat flags must NOT appear in general record/audit history'
+      );
+      assert.equal(
+        types.has('chat_context_access'),
+        false,
+        'Private chat context logs must NOT appear in general record/audit history'
+      );
+
+      // Vet/Staff audit history excludes ai_flag_review too
+      const vetLogsRes = await auditLogsGet(
+        authReq('http://localhost/api/audit-logs?limit=100', vetRenzToken)
+      );
+      assert.equal(vetLogsRes.status, 200);
+      const vetLogs = (await vetLogsRes.json()) as AuditLogEntry[];
+      assert.equal(
+        vetLogs.some((l) => l.record_type === 'ai_flag_review' || l.record_type === 'ai_flag'),
+        false,
+        'Vets must never see AI moderation decisions or flags in audit history'
+      );
 
       // Owner Carlos must NOT see Maria's pet audit logs
       const carlosLogsRes = await auditLogsGet(
@@ -1009,11 +1109,11 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
         const wHistory = await listPetWeightRecords(pet.pet_id, owner, pgDb);
         assert.equal(wHistory.latest_weight_kg, 21.4);
 
-        // Persist AI chat log + flag + alert natively on PGlite
-        const emergMsg = 'Emergency bleeding and collapse right now';
-        const extraction = extractClinicalSignals(emergMsg);
+        // Persist AI chat log + moderation safety flag + separate role alerts natively on PGlite
+        const piiMsg = 'My card is 4111-1111-1111-1111 and password secret99';
+        const extraction = extractClinicalSignals(piiMsg);
         const decision = evaluateClinicalSafetyGovernor({
-          message: emergMsg,
+          message: piiMsg,
           extraction,
           snapshot: null,
         });
@@ -1021,8 +1121,8 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
           {
             userId: owner.user_id,
             petId: pet.pet_id,
-            userPrompt: emergMsg,
-            aiResponse: 'Seek immediate emergency care',
+            userPrompt: piiMsg,
+            aiResponse: 'Please avoid sharing private card details.',
             extraction,
             snapshot: null,
             decision,
@@ -1032,7 +1132,7 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
           pgDb
         );
         const candidates = analyzeChatTurnForFlags({
-          message: emergMsg,
+          message: piiMsg,
           extraction,
           decision,
           snapshot: null,
@@ -1048,13 +1148,20 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
           },
           pgDb
         );
-        assert.ok(flags.some((f) => f.category === 'critical'));
+        assert.ok(flags.some((f) => f.category === 'privacy_risk'));
 
         const pgFlags = await listAiFlagsWithMetrics(admin, {}, pgDb);
-        assert.ok(pgFlags.summary.critical_alerts >= 1);
+        assert.ok(pgFlags.summary.privacy_risks >= 1);
 
-        const pgAlerts = await listAlerts(vet, {}, pgDb);
-        assert.ok(pgAlerts.some((a) => a.category === 'critical_ai_medical'));
+        // Moderation alerts appear ONLY for Admin on PGlite, NEVER for Vet
+        const pgAdminAlerts = await listAlerts(admin, {}, pgDb);
+        assert.ok(pgAdminAlerts.some((a) => a.category === 'ai_moderation_review'));
+
+        const pgVetAlerts = await listAlerts(vet, {}, pgDb);
+        assert.equal(
+          pgVetAlerts.some((a) => a.category === 'ai_moderation_review' || a.category === 'critical_ai_medical'),
+          false
+        );
 
         const pgClinics = await listAllClinicsForAdmin(pgDb);
         assert.ok(pgClinics.length >= 1);
@@ -1064,7 +1171,11 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
 
         const pgAudit = await listAuditLogs(admin, {}, pgDb);
         assert.ok(pgAudit.some((l) => l.record_type === 'weight_record'));
-        assert.ok(pgAudit.some((l) => l.record_type === 'ai_flag'));
+        assert.equal(pgAudit.some((l) => l.record_type === 'ai_flag'), false);
+
+        const pgPaginated = await listAuditLogsPaginated(admin, { page: 1, pageSize: 2 }, pgDb);
+        assert.ok(pgPaginated.items.length <= 2);
+        assert.ok(pgPaginated.total >= 1);
 
         // F2 regression on PGlite: same-day date_from / date_to returns rows cleanly
         const todayIso = new Date().toISOString().slice(0, 10);
@@ -1197,16 +1308,15 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
         'Clinic 1 vet must not receive Clinic 3 alerts'
       );
 
+      // Vet & Staff are strictly forbidden (403) from /api/ai-flags regardless of clinic
       const vetFlagsRes = await aiFlagsGet(
         authReq('http://localhost/api/ai-flags', vetRenzToken)
       );
-      assert.equal(vetFlagsRes.status, 200);
-      const vetFlags = ((await vetFlagsRes.json()) as { flags: AiChatFlag[] }).flags;
-      assert.equal(
-        vetFlags.some((f) => f.clinic_id === 3),
-        false,
-        'Clinic 1 vet must not receive Clinic 3 AI flags'
+      assert.equal(vetFlagsRes.status, 403);
+      const staffFlagsRes = await aiFlagsGet(
+        authReq('http://localhost/api/ai-flags', staffMarcoToken)
       );
+      assert.equal(staffFlagsRes.status, 403);
 
       // F4: Extended PII masking + ai_chat_flags.redacted_snippet erasure on session delete
       const sensitiveInput =
@@ -1682,9 +1792,9 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
       assert.equal(ownerResolveDeniedRes.status, 403);
 
       // R3 F5: Audit history keyword search matches space-normalized displayed action labels
-      const labelSearchLogs = await listAuditLogs(adminUser, { q: 'ai flag generated' }, db);
+      const labelSearchLogs = await listAuditLogs(adminUser, { q: 'weight recorded' }, db);
       assert.ok(
-        labelSearchLogs.some((l) => l.action === 'ai_flag_generated'),
+        labelSearchLogs.some((l) => l.action === 'weight_recorded'),
         'Audit search should match space-normalized action labels'
       );
 
@@ -1710,6 +1820,281 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
       if (!badQuotaParsed.success) {
         assert.ok(badQuotaParsed.error.issues[0].message.includes('Max patients per slot'));
       }
+
+      // 2026 Overhaul checks: Admin overview stats RBAC + parity, owner attending_vet_id validation, & vet_id queue filter
+      const ownerStatsDenied = await adminStatsGet(
+        authReq('http://localhost/api/admin/stats', ownerMariaToken)
+      );
+      assert.equal(ownerStatsDenied.status, 403);
+      const vetStatsDenied = await adminStatsGet(
+        authReq('http://localhost/api/admin/stats', vetRenzToken)
+      );
+      assert.equal(vetStatsDenied.status, 403);
+
+      const adminStats = await getAdminOverviewStats(db);
+      assert.ok(adminStats.clinics.total >= 1);
+      assert.ok(adminStats.users.owners >= 1);
+      assert.ok(adminStats.pets.total >= 1);
+      assert.ok(Array.isArray(adminStats.clinic_activity));
+
+      const httpStatsRes = await adminStatsGet(
+        authReq('http://localhost/api/admin/stats', adminToken)
+      );
+      assert.equal(httpStatsRes.status, 200);
+      const httpStats = (await httpStatsRes.json()) as AdminOverviewStats;
+      assert.ok(httpStats.users.total >= 4);
+
+      // Book with valid assigned attending_vet_id on Clinic 1 -> 201 and filterable via ?vet_id=
+      const validVetApptRes = await appointmentsPost(
+        authReq('http://localhost/api/appointments', ownerMariaToken, {
+          method: 'POST',
+          body: JSON.stringify({
+            pet_id: mariaPet.pet_id,
+            clinic_id: 1,
+            attending_vet_id: vetRenz.user_id,
+            service_type: 'General Consultation',
+            schedule_date: '2026-12-21',
+            time_slot: '10:00',
+            chief_complaint: 'Preferred doctor consultation test',
+          }),
+        })
+      );
+      assert.equal(validVetApptRes.status, 201);
+      const bookedWithVet = (await validVetApptRes.json()) as { attending_vet_id?: number };
+      assert.equal(bookedWithVet.attending_vet_id, vetRenz.user_id);
+
+      const vetQueueFilteredRes = await clinicAppointmentsGet(
+        authReq(
+          `http://localhost/api/clinic/appointments?date=2026-12-21&vet_id=${vetRenz.user_id}`,
+          vetRenzToken
+        )
+      );
+      assert.equal(vetQueueFilteredRes.status, 200);
+      const vetQueueFiltered = (await vetQueueFilteredRes.json()) as {
+        appointments: Array<{ attending_vet_id: number | null }>;
+      };
+      assert.ok(vetQueueFiltered.appointments.length >= 1);
+      assert.equal(
+        vetQueueFiltered.appointments.every((a) => a.attending_vet_id === vetRenz.user_id),
+        true
+      );
+    });
+  });
+
+  describe('9. Complete Fix Suite: Multi-Pet Booking, Custom Services, Continuous AI Chat, Per-User Alerts & Paginated Audit', () => {
+    it('supports deduplicated multi-pet booking, cross-owner 403, Other service validation, continuous AI session across pet switches, per-recipient notifications, and paginated audit', async () => {
+      const db = await getDb();
+
+      // Create second pet for Maria + fetch Carlos pet for cross-owner check
+      const pet2Res = await petsPost(
+        authReq('http://localhost/api/pets', ownerMariaToken, {
+          method: 'POST',
+          body: JSON.stringify({
+            name: 'Pocholo',
+            species: 'Canine',
+            breed: 'Shih Tzu',
+            sex: 'Male',
+            date_of_birth: '2023-05-01',
+            current_weight_kg: 5.2,
+          }),
+        })
+      );
+      assert.equal(pet2Res.status, 201);
+      const pocholo = (await pet2Res.json()) as Pet;
+      const carlosPet = await db.get<Pet>(
+        `SELECT * FROM pets WHERE owner_id = ? LIMIT 1`,
+        [ownerCarlos.user_id]
+      );
+      assert.ok(carlosPet);
+
+      const tuesdaySlots = await getClinicSlotsForDate(1, '2026-12-22');
+      const openSlot = tuesdaySlots?.slots.find((s) => s.available)?.time_slot || '09:30';
+
+      // Missing custom_service_type when service_type is 'Other' -> 400
+      const missingCustomRes = await appointmentsPost(
+        authReq('http://localhost/api/appointments', ownerMariaToken, {
+          method: 'POST',
+          body: JSON.stringify({
+            pet_ids: [mariaPet.pet_id, pocholo.pet_id],
+            clinic_id: 1,
+            service_type: 'Other',
+            schedule_date: '2026-12-22',
+            time_slot: openSlot,
+          }),
+        })
+      );
+      assert.equal(missingCustomRes.status, 400);
+      const missingCustomJson = (await missingCustomRes.json()) as { fieldErrors?: Record<string, string> };
+      assert.ok(missingCustomJson.fieldErrors?.custom_service_type);
+
+      // Cross-owner pet in pet_ids -> 403
+      const crossOwnerRes = await appointmentsPost(
+        authReq('http://localhost/api/appointments', ownerMariaToken, {
+          method: 'POST',
+          body: JSON.stringify({
+            pet_ids: [mariaPet.pet_id, carlosPet.pet_id],
+            clinic_id: 1,
+            service_type: 'Vaccination',
+            schedule_date: '2026-12-22',
+            time_slot: openSlot,
+          }),
+        })
+      );
+      assert.equal(crossOwnerRes.status, 403);
+
+      // Valid multi-pet booking with duplicate ID deduplication + Other custom service name
+      const multiBookRes = await appointmentsPost(
+        authReq('http://localhost/api/appointments', ownerMariaToken, {
+          method: 'POST',
+          body: JSON.stringify({
+            pet_ids: [mariaPet.pet_id, mariaPet.pet_id, pocholo.pet_id],
+            clinic_id: 1,
+            service_type: 'Other',
+            custom_service_type: 'Laser Ear Cleaning',
+            schedule_date: '2026-12-22',
+            time_slot: openSlot,
+            chief_complaint: 'Routine bilateral check for both dogs',
+          }),
+        })
+      );
+      const multiBookBody = await multiBookRes.json();
+      assert.equal(
+        multiBookRes.status,
+        201,
+        `Expected 201 for multi-pet booking, got ${multiBookRes.status}: ${JSON.stringify(multiBookBody)}`
+      );
+      const multiAppt = multiBookBody as {
+        appt_id: number;
+        service_type: string;
+        pet_ids?: number[];
+        pet_names?: string[];
+      };
+      assert.equal(multiAppt.service_type, 'Laser Ear Cleaning');
+      assert.deepEqual(multiAppt.pet_ids, [mariaPet.pet_id, pocholo.pet_id]);
+      assert.equal(multiAppt.pet_names?.length, 2);
+
+      // AI Care Assistant continuous session across pet switching
+      const turn1Res = await assistantPost(
+        authReq('http://localhost/api/assistant', ownerMariaToken, {
+          method: 'POST',
+          body: JSON.stringify({
+            pet_id: mariaPet.pet_id,
+            pet_ids: [mariaPet.pet_id],
+            message: 'Can dogs eat plain boiled pumpkin for mild stool softening?',
+            history: [],
+          }),
+        })
+      );
+      assert.equal(turn1Res.status, 200);
+      const turn1Data = (await turn1Res.json()) as { session: { sessionId: string; stateVersion: number } };
+      const sharedSessionId = turn1Data.session.sessionId;
+
+      // Switch pet context via PATCH UPDATE_PET_CONTEXT without creating a new session
+      const switchRes = await assistantSessionPatch(
+        authReq(`http://localhost/api/assistant/sessions/${sharedSessionId}`, ownerMariaToken, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            action: 'UPDATE_PET_CONTEXT',
+            state_version: turn1Data.session.stateVersion,
+            pet_ids: [mariaPet.pet_id, pocholo.pet_id],
+          }),
+        }),
+        { params: Promise.resolve({ id: sharedSessionId }) }
+      );
+      assert.equal(switchRes.status, 200);
+
+      // Send Turn 2 on SAME sessionId with new pet selected
+      const turn2Res = await assistantPost(
+        authReq('http://localhost/api/assistant', ownerMariaToken, {
+          method: 'POST',
+          body: JSON.stringify({
+            session_id: sharedSessionId,
+            pet_id: pocholo.pet_id,
+            pet_ids: [mariaPet.pet_id, pocholo.pet_id],
+            message: 'How much pumpkin per day for Pocholo who weighs 5 kg?',
+            history: [{ role: 'user', content: 'Can dogs eat plain boiled pumpkin?' }],
+          }),
+        })
+      );
+      assert.equal(turn2Res.status, 200);
+      const turn2Data = (await turn2Res.json()) as { session: { sessionId: string } };
+      assert.equal(turn2Data.session.sessionId, sharedSessionId, 'Switching pets must preserve active sessionId');
+
+      const sessionVerifyRes = await assistantSessionGet(
+        authReq(`http://localhost/api/assistant/sessions/${sharedSessionId}`, ownerMariaToken),
+        { params: Promise.resolve({ id: sharedSessionId }) }
+      );
+      assert.equal(sessionVerifyRes.status, 200);
+      const sessionVerify = (await sessionVerifyRes.json()) as {
+        logs: Array<{ userPrompt: string | null }>;
+      };
+      assert.equal(sessionVerify.logs.length, 2, 'Both turns preserved in single continuous session');
+
+      // Per-recipient notification isolation: User A read/dismiss leaves User B unread intact
+      const sharedClinicAlert = await createAlertNotification(db, {
+        dedupeKey: 'm9-shared-clinic1-alert',
+        targetRole: 'clinic',
+        clinicId: 1,
+        category: 'pending_appointment',
+        severity: 'medium',
+        title: 'Check-In Waiting',
+        message: 'Multi-pet walk-in ready at front desk',
+      });
+      const vetReadRes = await alertPatch(
+        authReq(`http://localhost/api/alerts/${sharedClinicAlert.alertId}`, vetRenzToken, {
+          method: 'PATCH',
+          body: JSON.stringify({ action: 'read' }),
+        }),
+        { params: Promise.resolve({ id: String(sharedClinicAlert.alertId) }) }
+      );
+      assert.equal(vetReadRes.status, 200);
+
+      const vetAfterList = (
+        await (await alertsGet(authReq('http://localhost/api/alerts?status=all', vetRenzToken))).json()
+      ) as AlertNotification[];
+      const staffAfterList = (
+        await (await alertsGet(authReq('http://localhost/api/alerts?status=all', staffMarcoToken))).json()
+      ) as AlertNotification[];
+      assert.equal(vetAfterList.find((a) => a.alert_id === sharedClinicAlert.alertId)?.is_read, true);
+      assert.equal(staffAfterList.find((a) => a.alert_id === sharedClinicAlert.alertId)?.is_read, false);
+
+      // Update pet profile -> server-paginated audit history returns clean before/after diffs & excludes AI chat logs
+      const petPatchRes = await petDetailPatch(
+        authReq(`http://localhost/api/pets/${pocholo.pet_id}`, ownerMariaToken, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            name: pocholo.name,
+            species: pocholo.species,
+            breed: pocholo.breed,
+            sex: pocholo.sex,
+            date_of_birth: pocholo.date_of_birth,
+            current_weight_kg: 5.7,
+            allergies: 'Chicken / Poultry',
+          }),
+        }),
+        { params: Promise.resolve({ id: String(pocholo.pet_id) }) }
+      );
+      assert.equal(petPatchRes.status, 200);
+
+      const paginatedAuditRes = await auditLogsGet(
+        authReq(
+          `http://localhost/api/audit-logs?paginated=true&page=1&page_size=2&pet_id=${pocholo.pet_id}`,
+          adminToken
+        )
+      );
+      assert.equal(paginatedAuditRes.status, 200);
+      const paginatedAudit = (await paginatedAuditRes.json()) as AuditLogPaginatedResponse;
+      assert.equal(paginatedAudit.page, 1);
+      assert.equal(paginatedAudit.page_size, 2);
+      assert.ok(paginatedAudit.total >= 1);
+      const updatedEntry = paginatedAudit.items.find(
+        (e) => e.record_type === 'pet' && e.action === 'pet_updated'
+      );
+      assert.ok(updatedEntry?.previous_value_json && updatedEntry?.new_value_json);
+      assert.equal(
+        paginatedAudit.items.some((e) => e.record_type === 'ai_flag' || e.record_type === 'chat_context_access'),
+        false
+      );
     });
   });
 });

@@ -10,8 +10,9 @@ export default function AdminAuditHistoryPage() {
           System Audit &amp; Record History
         </h1>
         <p className="text-xs text-slate-500 mt-0.5">
-          Full administrative audit log covering clinics, personnel accounts, assignments, AI flags,
-          moderation decisions, and sensitive context inspections.
+          Immutable, server-paginated record history covering clinics, personnel accounts,
+          assignments, medical records, weights, appointments, and moderation decisions (private AI
+          conversations excluded).
         </p>
       </div>
 

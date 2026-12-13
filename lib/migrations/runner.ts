@@ -10,6 +10,7 @@ import {
   type MigrationQueryExecutor,
 } from '@/lib/migrations/001-backfill-identifiers';
 import { backfillSystemEnhancements } from '@/lib/migrations/002-backfill-enhancements';
+import { backfillPrivacyAndMultiPets } from '@/lib/migrations/003-backfill-privacy-and-pets';
 
 export type MigrationEngine = 'sqlite' | 'postgres';
 
@@ -18,7 +19,8 @@ export const POSTGRES_MIGRATION_ADVISORY_LOCK_ID = 73772001;
 
 export const MIGRATION_001_VERSION = '001_clinical_intelligence_foundation';
 export const MIGRATION_002_VERSION = '002_system_enhancements';
-export const LATEST_MIGRATION_VERSION = MIGRATION_002_VERSION;
+export const MIGRATION_003_VERSION = '003_privacy_multipet_and_audit';
+export const LATEST_MIGRATION_VERSION = MIGRATION_003_VERSION;
 
 export interface MigrationSpec {
   version: string;
@@ -45,6 +47,13 @@ export const REGISTERED_MIGRATIONS: readonly MigrationSpec[] = [
     sqliteFile: '002_system_enhancements.sql',
     postgresFile: '002_system_enhancements.postgres.sql',
     afterDdl: (tx) => backfillSystemEnhancements(tx),
+  },
+  {
+    version: MIGRATION_003_VERSION,
+    name: 'Multi-pet appointments, per-recipient role notifications, & admin-only AI review classifications',
+    sqliteFile: '003_privacy_multipet_and_audit.sql',
+    postgresFile: '003_privacy_multipet_and_audit.postgres.sql',
+    afterDdl: (tx) => backfillPrivacyAndMultiPets(tx),
   },
 ];
 

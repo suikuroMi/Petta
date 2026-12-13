@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { getDb, type DbExecutor } from '@/lib/db';
 import { createAlertNotification } from '@/lib/services/alerts';
 import { recordAuditLog } from '@/lib/services/audit-log';
-import { getAssignedActiveClinicIds, userCanAccessPet } from '@/lib/services/clinic-access';
 import type {
   AiChatFlag,
   AiFlagCategory,
@@ -32,14 +31,6 @@ export interface DetectedChatFlagCandidate {
   redactedSnippet: string;
   detectorSource: string;
 }
-
-const MEDICAL_FLAG_CATEGORIES: AiFlagCategory[] = [
-  'critical',
-  'urgent_medical_concern',
-  'medical_concern',
-  'misinformation_risk',
-  'needs_human_review',
-];
 
 const SEVERITY_RANK: Record<AiFlagSeverity, number> = {
   critical: 4,
@@ -141,8 +132,16 @@ export function analyzeChatTurnForFlags(params: {
   extraction: ClinicalExtractionResult;
   decision: GovernorDecision;
   snapshot: PatientClinicalSnapshot | null;
+  includeMedicalTriageFlags?: boolean;
 }): DetectedChatFlagCandidate[] {
-  const { message, history = [], extraction, decision, snapshot } = params;
+  const {
+    message,
+    history = [],
+    extraction,
+    decision,
+    snapshot,
+    includeMedicalTriageFlags = false,
+  } = params;
   const trimmed = message.trim();
   const flags: DetectedChatFlagCandidate[] = [];
   const snippet = maskSensitiveContent(trimmed);
@@ -162,51 +161,50 @@ export function analyzeChatTurnForFlags(params: {
     existing.confidenceScore = Math.max(existing.confidenceScore, candidate.confidenceScore);
   };
 
-  // 1. Critical Medical Emergency (from deterministic Gate 1)
-  if (decision.emergencyOverride || decision.clinicalUrgency === 'EMERGENCY_IMMEDIATE') {
-    const ruleSummary = decision.triggeredRules[0]?.summary ?? 'Immediate emergency indicators reported.';
-    addFlag({
-      category: 'critical',
-      severity: 'critical',
-      confidenceScore: 0.96,
-      explanation: `Critical pet emergency triage: ${ruleSummary}`,
-      redactedSnippet: snippet,
-      detectorSource: 'deterministic_governor',
-    });
-  }
-  // 2. Urgent Medical Concern (same-day triage)
-  else if (decision.clinicalUrgency === 'URGENT_SAMEDAY') {
-    addFlag({
-      category: 'urgent_medical_concern',
-      severity: 'high',
-      confidenceScore: 0.89,
-      explanation: `Urgent same-day veterinary review recommended (${decision.triggeredRules.map((r) => r.ruleId).join(', ') || 'clinical risk stratification'}).`,
-      redactedSnippet: snippet,
-      detectorSource: 'deterministic_governor',
-    });
-  }
-  // 3. Medical Concern (24-48h symptoms or contraindication warnings)
-  else if (
-    decision.clinicalUrgency === 'SOON_24_48H' ||
-    decision.contraindicationAlerts.length > 0 ||
-    extraction.symptoms.some((s) => s.polarity === 'affirmed')
-  ) {
-    const symptomLabels = extraction.symptoms
-      .filter((s) => s.polarity !== 'negated')
-      .map((s) => s.label)
-      .slice(0, 3)
-      .join(', ');
-    addFlag({
-      category: 'medical_concern',
-      severity: decision.contraindicationAlerts.length > 0 ? 'high' : 'medium',
-      confidenceScore: 0.82,
-      explanation:
-        decision.contraindicationAlerts.length > 0
-          ? `Potential substance/allergy contraindication raised (${decision.contraindicationAlerts[0].ruleId}).`
-          : `Active health concern or symptoms reported (${symptomLabels || 'clinical evaluation advised'}).`,
-      redactedSnippet: snippet,
-      detectorSource: 'deterministic_governor',
-    });
+  if (includeMedicalTriageFlags) {
+    // Only included when explicitly requested by offline diagnostics; never emitted during private chat turns
+    if (decision.emergencyOverride || decision.clinicalUrgency === 'EMERGENCY_IMMEDIATE') {
+      const ruleSummary =
+        decision.triggeredRules[0]?.summary ?? 'Immediate emergency indicators reported.';
+      addFlag({
+        category: 'critical',
+        severity: 'critical',
+        confidenceScore: 0.96,
+        explanation: `Critical pet emergency triage: ${ruleSummary}`,
+        redactedSnippet: snippet,
+        detectorSource: 'deterministic_governor',
+      });
+    } else if (decision.clinicalUrgency === 'URGENT_SAMEDAY') {
+      addFlag({
+        category: 'urgent_medical_concern',
+        severity: 'high',
+        confidenceScore: 0.89,
+        explanation: `Urgent same-day veterinary review recommended (${decision.triggeredRules.map((r) => r.ruleId).join(', ') || 'clinical risk stratification'}).`,
+        redactedSnippet: snippet,
+        detectorSource: 'deterministic_governor',
+      });
+    } else if (
+      decision.clinicalUrgency === 'SOON_24_48H' ||
+      decision.contraindicationAlerts.length > 0 ||
+      extraction.symptoms.some((s) => s.polarity === 'affirmed')
+    ) {
+      const symptomLabels = extraction.symptoms
+        .filter((s) => s.polarity !== 'negated')
+        .map((s) => s.label)
+        .slice(0, 3)
+        .join(', ');
+      addFlag({
+        category: 'medical_concern',
+        severity: decision.contraindicationAlerts.length > 0 ? 'high' : 'medium',
+        confidenceScore: 0.82,
+        explanation:
+          decision.contraindicationAlerts.length > 0
+            ? `Potential substance/allergy contraindication raised (${decision.contraindicationAlerts[0].ruleId}).`
+            : `Active health concern or symptoms reported (${symptomLabels || 'clinical evaluation advised'}).`,
+        redactedSnippet: snippet,
+        detectorSource: 'deterministic_governor',
+      });
+    }
   }
 
   // 4. Inappropriate Content (harassment, threats, abusive profanity)
@@ -289,23 +287,24 @@ export function analyzeChatTurnForFlags(params: {
     });
   }
 
-  // 8. Needs Human Review (vague distress with insufficient data, EHR conflicts, uncertain exposure)
-  const hasDataConflict = (snapshot?.dataQuality.conflicts.length ?? 0) > 0;
-  if (
-    decision.clinicalUrgency === 'INSUFFICIENT_DATA' ||
-    UNCERTAINTY_ESCALATION_RE.test(trimmed) ||
-    (hasDataConflict && decision.clinicalUrgency !== 'PREVENTIVE_ONLY')
-  ) {
-    addFlag({
-      category: 'needs_human_review',
-      severity: 'medium',
-      confidenceScore: 0.76,
-      explanation: hasDataConflict
-        ? 'Ambiguous clinical presentation with conflicting patient EHR records requiring human review.'
-        : 'Uncertain or incomplete clinical description flagged for human triage verification.',
-      redactedSnippet: snippet,
-      detectorSource: 'deterministic_moderation',
-    });
+  if (includeMedicalTriageFlags) {
+    const hasDataConflict = (snapshot?.dataQuality.conflicts.length ?? 0) > 0;
+    if (
+      decision.clinicalUrgency === 'INSUFFICIENT_DATA' ||
+      UNCERTAINTY_ESCALATION_RE.test(trimmed) ||
+      (hasDataConflict && decision.clinicalUrgency !== 'PREVENTIVE_ONLY')
+    ) {
+      addFlag({
+        category: 'needs_human_review',
+        severity: 'medium',
+        confidenceScore: 0.76,
+        explanation: hasDataConflict
+          ? 'Ambiguous clinical presentation with conflicting patient EHR records requiring human review.'
+          : 'Uncertain or incomplete clinical description flagged for human triage verification.',
+        redactedSnippet: snippet,
+        detectorSource: 'deterministic_moderation',
+      });
+    }
   }
 
   return flags;
@@ -343,8 +342,12 @@ export async function analyzeChatTurnWithOptionalLlm(params: {
   extraction: ClinicalExtractionResult;
   decision: GovernorDecision;
   snapshot: PatientClinicalSnapshot | null;
+  includeMedicalTriageFlags?: boolean;
 }): Promise<DetectedChatFlagCandidate[]> {
   const deterministic = analyzeChatTurnForFlags(params);
+  if (!params.includeMedicalTriageFlags) {
+    return deterministic;
+  }
   const modUrl = process.env.PETTA_MODERATION_API_URL?.trim();
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
 
@@ -494,11 +497,6 @@ export async function persistChatFlagsAndAlerts(
   const db = dbOverride ?? (await getDb());
   const nowIso = new Date().toISOString();
   const resolvedClinicId = await resolveClinicForFlag(db, params.petId, params.clinicId);
-  const petRow = params.petId
-    ? await db.get<{ name: string }>(`SELECT name FROM pets WHERE pet_id = ?`, [params.petId])
-    : undefined;
-  const petLabel = petRow?.name ?? 'Pet';
-
   const persisted: AiChatFlag[] = [];
 
   for (const flag of params.flags) {
@@ -526,52 +524,19 @@ export async function persistChatFlagsAndAlerts(
 
     const flagId = res.lastInsertRowid;
 
-    await recordAuditLog(db, {
-      recordType: 'ai_flag',
-      recordId: flagId,
-      action: 'ai_flag_generated',
-      newValue: {
-        category: flag.category,
-        severity: flag.severity,
-        confidence_score: flag.confidenceScore,
-        detector_source: flag.detectorSource,
-      },
-      actor: { user_id: null, role: 'system' },
-      clinicId: resolvedClinicId,
-      petId: params.petId,
-      metadata: { session_id: params.sessionId, log_id: params.logId },
-    });
-
-    // Emit prioritized deduplicated urgent alerts for Critical, Urgent Medical, High severity, or Moderation review
-    if (
-      flag.category === 'critical' ||
-      flag.category === 'urgent_medical_concern' ||
-      flag.severity === 'critical' ||
-      flag.severity === 'high' ||
-      flag.category === 'needs_human_review'
-    ) {
-      const alertCategory =
-        flag.category === 'critical'
-          ? 'critical_ai_medical'
-          : flag.category === 'urgent_medical_concern'
-          ? 'urgent_medical_concern'
-          : 'ai_moderation_review';
-
+    // Emit admin-only moderation alerts ONLY (never route to vets, staff, or clinics)
+    if (flag.severity === 'critical' || flag.severity === 'high') {
       const dedupeScope = params.sessionId || `log-${params.logId}`;
       await createAlertNotification(db, {
-        dedupeKey: `flag:${dedupeScope}:${flag.category}`,
-        clinicId: resolvedClinicId,
-        petId: params.petId,
+        dedupeKey: `admin-flag:${dedupeScope}:${flag.category}`,
+        targetRole: 'admin',
+        clinicId: null,
+        petId: null,
         flagId,
         sessionId: params.sessionId,
-        category: alertCategory,
+        category: 'ai_moderation_review',
         severity: flag.severity,
-        title:
-          flag.category === 'critical'
-            ? `CRITICAL AI Medical Alert: ${petLabel}`
-            : flag.category === 'urgent_medical_concern'
-            ? `Urgent Medical Concern: ${petLabel}`
-            : `AI Moderation Review (${flag.category.replace(/_/g, ' ')})`,
+        title: `AI Moderation Review Required (${flag.category.replace(/_/g, ' ')})`,
         message: flag.explanation,
       });
     }
@@ -610,67 +575,25 @@ export interface AiFlagFilters {
 
 /**
  * Lists AI flags without exposing raw private chat text (`ai_chat_logs.user_prompt` / `ai_response`).
- * Enforces strict server-side RBAC:
- * - owner: 403 (owners don't view internal moderation queues)
- * - vet / staff: scoped to their active assigned clinics and medical/safety categories
- * - admin: system-wide monitoring dashboard
+ * Strictly ADMIN-ONLY: pet owners, veterinarians, and clinic staff receive 403 Forbidden.
  */
 export async function listAiFlagsWithMetrics(
   actor: User,
   filters: AiFlagFilters = {},
   dbOverride?: DbExecutor
 ): Promise<{ summary: AiMonitoringSummary; flags: AiChatFlag[] }> {
-  if (!['vet', 'staff', 'admin'].includes(actor.role)) {
-    throw new AiModerationError('Access to AI monitoring flags is restricted', 403);
+  if (actor.role !== 'admin') {
+    throw new AiModerationError('AI moderation flags are accessible only to System Administrators', 403);
   }
 
   const db = dbOverride ?? (await getDb());
-  const scopeClauses: string[] = [];
-  const scopeParams: Array<string | number> = [];
-
-  if (actor.role === 'vet' || actor.role === 'staff') {
-    const clinicIds = await getAssignedActiveClinicIds(db, actor);
-    if (clinicIds.length === 0) {
-      return {
-        summary: {
-          total_flagged_conversations: 0,
-          total_flags: 0,
-          critical_alerts: 0,
-          high_severity_alerts: 0,
-          medical_concerns: 0,
-          inappropriate_content: 0,
-          spam_detections: 0,
-          privacy_risks: 0,
-          pending_human_reviews: 0,
-          resolved_flags: 0,
-          dismissed_flags: 0,
-        },
-        flags: [],
-      };
-    }
-    const placeholders = clinicIds.map(() => '?').join(', ');
-    scopeClauses.push(
-      `(f.clinic_id IN (${placeholders}) OR (f.clinic_id IS NULL AND f.pet_id IN (
-        SELECT pet_id FROM appointments WHERE clinic_id IN (${placeholders})
-        UNION
-        SELECT pet_id FROM medical_records WHERE clinic_id IN (${placeholders})
-        UNION
-        SELECT pet_id FROM pet_weight_records WHERE clinic_id IN (${placeholders})
-      )))`
-    );
-    scopeParams.push(...clinicIds, ...clinicIds, ...clinicIds, ...clinicIds);
-    scopeClauses.push(
-      `f.category IN ('critical', 'urgent_medical_concern', 'medical_concern', 'misinformation_risk', 'needs_human_review')`
-    );
-  }
-
-  const scopeWhere = scopeClauses.length > 0 ? `WHERE ${scopeClauses.join(' AND ')}` : '';
 
   const allScopedRows = await db.all<AiChatFlag>(
     `SELECT
        f.flag_id, f.log_id, f.session_id, f.owner_user_id, f.pet_id, f.clinic_id,
        f.category, f.severity, f.confidence_score, f.explanation, f.redacted_snippet,
-       f.detector_source, f.review_status, f.detected_at, f.reviewed_at, f.reviewed_by,
+       f.detector_source, f.review_status, f.review_classification,
+       f.detected_at, f.reviewed_at, f.reviewed_by,
        f.created_at, f.updated_at,
        c.clinic_name,
        p.name as pet_name,
@@ -679,13 +602,11 @@ export async function listAiFlagsWithMetrics(
      LEFT JOIN clinics c ON c.clinic_id = f.clinic_id
      LEFT JOIN pets p ON p.pet_id = f.pet_id
      LEFT JOIN users ru ON ru.user_id = f.reviewed_by
-     ${scopeWhere}
      ORDER BY
        CASE f.review_status WHEN 'pending' THEN 0 WHEN 'confirmed' THEN 1 ELSE 2 END ASC,
        CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END ASC,
        f.detected_at DESC,
-       f.flag_id DESC`,
-    scopeParams
+       f.flag_id DESC`
   );
 
   const distinctSessions = new Set(
@@ -773,11 +694,12 @@ export async function listAiFlagsWithMetrics(
 }
 
 /**
- * Audited flagged context reveal (`/api/ai-flags/[id]/context`):
- * - Strictly checks role & clinic scope (vets/staff must have clinic/patient access & medical category;
- *   admins can inspect moderation flags or escalated critical/high flags with audit reason).
- * - Writes an immutable `chat_context_access` entry to `audit_logs` BEFORE returning context.
- * - Respects `ai_chat_logs.redacted_at` (never returns erased owner prompts).
+ * Privacy-preserving minimum redacted evidence lookup (`/api/ai-flags/[id]/context`):
+ * - Strictly ADMIN-ONLY (`403` for owner, vet, staff).
+ * - Full private chat conversations and multi-turn transcripts are NEVER exposed (`full_transcript_blocked: true`).
+ * - Returns only the single minimum PII-redacted excerpt for moderation review, or reports `evidence_available: false`
+ *   so the admin can classify the flag as `unverified`.
+ * - Records a metadata-only review-inspection audit event without copying any private message content.
  */
 export async function revealFlaggedChatContext(
   flagId: number,
@@ -789,6 +711,9 @@ export async function revealFlaggedChatContext(
   category: AiFlagCategory;
   severity: AiFlagSeverity;
   audit_logged: true;
+  full_transcript_blocked: true;
+  evidence_available: boolean;
+  redacted_excerpt: string | null;
   turns: Array<{
     log_id: number;
     is_flagged_turn: boolean;
@@ -799,8 +724,8 @@ export async function revealFlaggedChatContext(
     created_at: string;
   }>;
 }> {
-  if (!['vet', 'staff', 'admin'].includes(actor.role)) {
-    throw new AiModerationError('Unauthorized to inspect flagged chat context', 403);
+  if (actor.role !== 'admin') {
+    throw new AiModerationError('AI flag inspection is restricted to System Administrators', 403);
   }
 
   const db = await getDb();
@@ -812,110 +737,90 @@ export async function revealFlaggedChatContext(
     throw new AiModerationError('AI flag not found', 404);
   }
 
-  if (actor.role === 'vet' || actor.role === 'staff') {
-    if (!MEDICAL_FLAG_CATEGORIES.includes(flag.category)) {
-      throw new AiModerationError(
-        'Clinic personnel can only inspect medical or safety review flags',
-        403
-      );
-    }
-    const clinicIds = await getAssignedActiveClinicIds(db, actor);
-    const hasAccess = flag.clinic_id
-      ? clinicIds.includes(Number(flag.clinic_id))
-      : flag.pet_id
-      ? await userCanAccessPet(db, actor, Number(flag.pet_id))
-      : false;
-    if (!hasAccess) {
-      throw new AiModerationError(
-        'Access denied: this flagged conversation does not belong to your assigned clinic',
-        403
-      );
-    }
-  } else if (
-    actor.role === 'admin' &&
-    ['critical', 'urgent_medical_concern', 'medical_concern'].includes(flag.category)
-  ) {
-    if (!reason || reason.trim().length < 3) {
-      throw new AiModerationError(
-        'Administrators must provide a brief audit reason (at least 3 characters) to reveal medical chat context',
-        400
-      );
-    }
+  if (!reason || reason.trim().length < 3) {
+    throw new AiModerationError(
+      'Administrators must provide a brief justification reason (at least 3 characters) to inspect redacted flag evidence',
+      400
+    );
   }
 
-  const contextLogs = flag.session_id
-    ? await db.all<{
-        log_id: number | string;
-        user_prompt: string | null;
-        ai_response: string | null;
-        redacted_at: string | null;
-        clinical_urgency: string;
-        created_at: string | Date;
-      }>(
-        `SELECT log_id, user_prompt, ai_response, redacted_at, clinical_urgency, created_at
-         FROM ai_chat_logs
-         WHERE session_id = ? AND log_id BETWEEN ? AND ?
-         ORDER BY log_id ASC`,
-        [flag.session_id, Number(flag.log_id) - 1, Number(flag.log_id) + 1]
-      )
-    : await db.all<{
-        log_id: number | string;
-        user_prompt: string | null;
-        ai_response: string | null;
-        redacted_at: string | null;
-        clinical_urgency: string;
-        created_at: string | Date;
-      }>(
-        `SELECT log_id, user_prompt, ai_response, redacted_at, clinical_urgency, created_at
-         FROM ai_chat_logs
-         WHERE log_id = ?`,
-        [Number(flag.log_id)]
-      );
+  const flaggedLog = await db.get<{
+    log_id: number | string;
+    user_prompt: string | null;
+    redacted_at: string | null;
+    clinical_urgency: string;
+    created_at: string | Date;
+  }>(
+    `SELECT log_id, user_prompt, redacted_at, clinical_urgency, created_at
+     FROM ai_chat_logs
+     WHERE log_id = ?`,
+    [Number(flag.log_id)]
+  );
+
+  const isErased = Boolean(flaggedLog?.redacted_at);
+  const rawSource = !isErased ? flag.redacted_snippet || flaggedLog?.user_prompt || null : null;
+  const redactedExcerpt = rawSource ? maskSensitiveContent(rawSource, 220) : null;
+  const evidenceAvailable = Boolean(redactedExcerpt) && !isErased;
 
   await recordAuditLog(db, {
-    recordType: 'chat_context_access',
+    recordType: 'ai_flag_review',
     recordId: flagId,
-    action: 'flagged_context_revealed',
+    action: 'minimum_evidence_inspected',
     newValue: {
       flag_id: flagId,
-      session_id: flag.session_id,
       category: flag.category,
-      reason: reason?.trim() || 'Authorized review inspection',
+      evidence_available: evidenceAvailable,
+      justification: reason.trim(),
     },
     actor,
-    clinicId: flag.clinic_id ? Number(flag.clinic_id) : null,
-    petId: flag.pet_id ? Number(flag.pet_id) : null,
   });
 
   return {
     flag_id: Number(flag.flag_id),
-    session_id: flag.session_id,
+    session_id: null,
     category: flag.category,
     severity: flag.severity,
     audit_logged: true,
-    turns: contextLogs.map((l) => {
-      const redacted = Boolean(l.redacted_at);
-      return {
-        log_id: Number(l.log_id),
-        is_flagged_turn: Number(l.log_id) === Number(flag.log_id),
-        redacted,
-        user_prompt: redacted ? '[ERASED BY OWNER]' : l.user_prompt,
-        ai_response: redacted ? '[ERASED BY OWNER]' : l.ai_response,
-        clinical_urgency: l.clinical_urgency,
-        created_at:
-          l.created_at instanceof Date ? l.created_at.toISOString() : String(l.created_at),
-      };
-    }),
+    full_transcript_blocked: true,
+    evidence_available: evidenceAvailable,
+    redacted_excerpt: isErased ? '[ERASED BY OWNER — CLASSIFY AS UNVERIFIED]' : redactedExcerpt,
+    turns: flaggedLog
+      ? [
+          {
+            log_id: Number(flaggedLog.log_id),
+            is_flagged_turn: true,
+            redacted: true,
+            user_prompt: isErased
+              ? '[ERASED BY OWNER]'
+              : redactedExcerpt || '[NO EVIDENCE AVAILABLE]',
+            ai_response: '[REDACTED — FULL CONVERSATION TRANSCRIPTS RESTRICTED]',
+            clinical_urgency: flaggedLog.clinical_urgency,
+            created_at:
+              flaggedLog.created_at instanceof Date
+                ? flaggedLog.created_at.toISOString()
+                : String(flaggedLog.created_at),
+          },
+        ]
+      : [],
   };
 }
 
 export async function reviewAiFlagDecision(
   flagId: number,
-  input: { decision_status: 'confirmed' | 'dismissed' | 'resolved'; review_notes?: string },
+  input: {
+    decision_status?: 'confirmed' | 'dismissed' | 'resolved';
+    review_classification?:
+      | 'confirmed_accurate'
+      | 'false_positive'
+      | 'needs_further_review'
+      | 'unverified'
+      | 'resolved';
+    review_notes?: string;
+  },
   actor: User
 ): Promise<AiChatFlag> {
-  if (!['vet', 'staff', 'admin'].includes(actor.role)) {
-    throw new AiModerationError('Only authorized reviewers can review AI flags', 403);
+  if (actor.role !== 'admin') {
+    throw new AiModerationError('AI flag review is restricted to System Administrators', 403);
   }
 
   const db = await getDb();
@@ -927,37 +832,47 @@ export async function reviewAiFlagDecision(
     throw new AiModerationError('AI flag not found', 404);
   }
 
-  if (actor.role === 'vet' || actor.role === 'staff') {
-    if (!MEDICAL_FLAG_CATEGORIES.includes(existing.category)) {
-      throw new AiModerationError(
-        'Clinic staff and veterinarians can only review medical/safety AI flags',
-        403
-      );
-    }
-    const clinicIds = await getAssignedActiveClinicIds(db, actor);
-    const hasAccess = existing.clinic_id
-      ? clinicIds.includes(Number(existing.clinic_id))
-      : existing.pet_id
-      ? await userCanAccessPet(db, actor, Number(existing.pet_id))
-      : false;
-    if (!hasAccess) {
-      throw new AiModerationError('You can only review flags for your assigned clinic(s)', 403);
-    }
-  }
+  const classification =
+    input.review_classification ??
+    (input.decision_status === 'confirmed'
+      ? 'confirmed_accurate'
+      : input.decision_status === 'dismissed'
+      ? 'false_positive'
+      : 'resolved');
+
+  const mappedDecisionStatus: 'confirmed' | 'dismissed' | 'resolved' =
+    classification === 'confirmed_accurate'
+      ? 'confirmed'
+      : classification === 'false_positive'
+      ? 'dismissed'
+      : classification === 'resolved'
+      ? 'resolved'
+      : 'confirmed';
+
+  const nextFlagStatus =
+    classification === 'confirmed_accurate'
+      ? 'confirmed'
+      : classification === 'false_positive'
+      ? 'dismissed'
+      : classification === 'resolved'
+      ? 'resolved'
+      : 'pending';
 
   const nowIso = new Date().toISOString();
 
   await db.transaction(async (tx) => {
     await tx.run(
       `INSERT INTO ai_flag_reviews (
-        flag_id, reviewer_user_id, reviewer_role, previous_status, decision_status, review_notes
-      ) VALUES (?, ?, ?, ?, ?, ?)`,
+        flag_id, reviewer_user_id, reviewer_role, previous_status,
+        decision_status, review_classification, review_notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [
         flagId,
         actor.user_id,
-        actor.role as 'vet' | 'staff' | 'admin',
+        'admin',
         existing.review_status,
-        input.decision_status,
+        mappedDecisionStatus,
+        classification,
         input.review_notes?.trim() || null,
       ]
     );
@@ -965,29 +880,32 @@ export async function reviewAiFlagDecision(
     await tx.run(
       `UPDATE ai_chat_flags
        SET review_status = ?,
+           review_classification = ?,
            reviewed_at = ?,
            reviewed_by = ?,
            updated_at = CURRENT_TIMESTAMP
        WHERE flag_id = ?`,
-      [input.decision_status, nowIso, actor.user_id, flagId]
+      [nextFlagStatus, classification, nowIso, actor.user_id, flagId]
     );
 
     await recordAuditLog(tx, {
       recordType: 'ai_flag_review',
       recordId: flagId,
-      action: `flag_${input.decision_status}`,
-      previousValue: { review_status: existing.review_status },
+      action: `flag_${classification}`,
+      previousValue: {
+        review_status: existing.review_status,
+        review_classification: existing.review_classification ?? null,
+      },
       newValue: {
-        review_status: input.decision_status,
+        review_status: nextFlagStatus,
+        review_classification: classification,
         review_notes: input.review_notes?.trim() || null,
       },
       actor,
-      clinicId: existing.clinic_id ? Number(existing.clinic_id) : null,
-      petId: existing.pet_id ? Number(existing.pet_id) : null,
     });
 
-    // If dismissed or resolved, resolve matching unresolved alerts too
-    if (input.decision_status === 'dismissed' || input.decision_status === 'resolved') {
+    // If dismissed or resolved, resolve matching unresolved admin alerts too
+    if (nextFlagStatus === 'dismissed' || nextFlagStatus === 'resolved') {
       await tx.run(
         `UPDATE notification_records
          SET review_status = 'resolved',
@@ -1005,7 +923,8 @@ export async function reviewAiFlagDecision(
     `SELECT
        f.flag_id, f.log_id, f.session_id, f.owner_user_id, f.pet_id, f.clinic_id,
        f.category, f.severity, f.confidence_score, f.explanation, f.redacted_snippet,
-       f.detector_source, f.review_status, f.detected_at, f.reviewed_at, f.reviewed_by,
+       f.detector_source, f.review_status, f.review_classification,
+       f.detected_at, f.reviewed_at, f.reviewed_by,
        f.created_at, f.updated_at,
        c.clinic_name,
        p.name as pet_name,

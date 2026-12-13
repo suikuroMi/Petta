@@ -10,7 +10,7 @@ import type { HealthRecord, Pet, RecordType } from '@/types';
 import { PetWeightHistory } from '@/components/pet-weight-history';
 import { AuditHistoryPanel } from '@/components/audit-history-panel';
 import { Button } from '@/components/ui/button';
-import { ShieldCheck, AlertTriangle, Printer, Plus, ArrowLeft, PawPrint } from 'lucide-react';
+import { ShieldCheck, AlertTriangle, Printer, Plus, ArrowLeft, PawPrint, Thermometer } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 type FilterTab = 'all' | RecordType | 'weight' | 'audit';
@@ -52,6 +52,12 @@ export default function PetHealthPassportPage({
   const vaccinesCount = records.filter((r) => r.record_type === 'vaccine').length;
   const dewormingsCount = records.filter((r) => r.record_type === 'deworming').length;
   const notesCount = records.filter((r) => r.record_type === 'note').length;
+  const tempEntries = records.filter((r) => typeof r.temperature_c === 'number');
+  const latestTemp = tempEntries[0]?.temperature_c ?? null;
+  const minTemp =
+    tempEntries.length > 0 ? Math.min(...tempEntries.map((r) => Number(r.temperature_c))) : null;
+  const maxTemp =
+    tempEntries.length > 0 ? Math.max(...tempEntries.map((r) => Number(r.temperature_c))) : null;
 
   const visibleRecords =
     activeTab === 'all' || activeTab === 'weight'
@@ -136,12 +142,25 @@ export default function PetHealthPassportPage({
       )}
 
       {/* Immutable Ledger Seal */}
-      <div className="flex items-center gap-2 text-xs text-slate-600 bg-white p-3 rounded-xl border border-slate-200">
-        <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
-        <span>
-          <strong>Verified Immutable Ledger:</strong> Attending veterinarians digitally sign each
-          entry. Clinical records cannot change after submission.
-        </span>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600 bg-white p-3 rounded-xl border border-slate-200">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
+          <span>
+            <strong>Verified Immutable Ledger:</strong> Attending veterinarians digitally sign each
+            entry. Clinical records cannot change after submission.
+          </span>
+        </div>
+        {latestTemp !== null && (
+          <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px] shrink-0">
+            <Thermometer className="h-3.5 w-3.5 text-emerald-600" />
+            <span>
+              Latest Temp: <strong>{latestTemp} °C</strong>
+              {minTemp !== null && maxTemp !== null && tempEntries.length > 1
+                ? ` (${minTemp}–${maxTemp} °C)`
+                : ''}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Category Filter Tabs */}

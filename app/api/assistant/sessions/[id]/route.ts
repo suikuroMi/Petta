@@ -7,6 +7,7 @@ import {
   markAssistantSessionCompleted,
   redactAndDeleteAssistantSession,
   resumeSuspendedDraft,
+  updateAssistantSessionPetContext,
   SessionAuthError,
   SessionConflictError,
   SessionNotFoundError,
@@ -63,6 +64,7 @@ export async function PATCH(
       action?: string;
       state_version?: number;
       appt_id?: number;
+      pet_ids?: number[];
     };
 
     const action = String(body.action || '').trim();
@@ -72,6 +74,17 @@ export async function PATCH(
         { message: 'Valid integer state_version is required' },
         { status: 400 }
       );
+    }
+
+    if (action === 'UPDATE_PET_CONTEXT') {
+      const petIds = Array.isArray(body.pet_ids) ? body.pet_ids.map(Number) : [];
+      const session = await updateAssistantSessionPetContext({
+        sessionId: id,
+        expectedStateVersion: stateVersion,
+        petIds,
+        actor: user,
+      });
+      return NextResponse.json({ session });
     }
 
     if (action === 'RESUME_SUSPENDED_DRAFT') {

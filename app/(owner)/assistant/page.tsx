@@ -19,6 +19,8 @@ import { AssistantBookingCard } from '@/components/assistant-booking-card';
 import { ClinicalContextInspector } from '@/components/clinical-context-inspector';
 import { ForwardChatModal } from '@/components/forward-chat-modal';
 import { GovernorDecisionCard } from '@/components/governor-decision-card';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { useToast } from '@/components/ui/toast-provider';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -29,6 +31,7 @@ import {
   Check,
   Forward,
   History,
+  Lock,
   PawPrint,
   RotateCcw,
   Send,
@@ -49,6 +52,7 @@ interface ChatMessage {
 }
 
 const SESSION_STORAGE_KEY = 'petta_assistant_session_id';
+const MANUAL_NEW_SESSION_FLAG = 'petta_assistant_manual_new';
 
 const INTRO_MESSAGE: ChatMessage = {
   id: 'intro',
@@ -79,12 +83,15 @@ export default function CareAssistantPage() {
   const [activeSession, setActiveSession] = useState<AssistantSessionRecord | null>(null);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [forwardOpen, setForwardOpen] = useState(false);
+  const [confirmRedactOpen, setConfirmRedactOpen] = useState(false);
+  const { toast } = useToast();
   const [forwardPreview, setForwardPreview] = useState<{
     summary_text: string;
     upcoming_appointments: Appointment[];
   } | null>(null);
   const [switchingSession, setSwitchingSession] = useState(false);
   const msgSeqRef = useRef(0);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([INTRO_MESSAGE]);
 
   const selectedPetIds: number[] =
@@ -109,100 +116,42 @@ export default function CareAssistantPage() {
       enabled: Boolean(activePet?.pet_id),
     });
 
-  // Restore persistent assistant session & non-redacted conversation turns across page reloads
-  useEffect(() => {
-    const savedId =
-      typeof window !== 'undefined'
-        ? window.sessionStorage.getItem(SESSION_STORAGE_KEY)
-        : null;
-    if (!savedId) return;
-
-    let cancelled = false;
-    void (async () => {
-      try {
-        const res = await api.get<{
-          session: AssistantSessionRecord;
-          logs: AssistantSessionLogEntry[];
-        }>(`/assistant/sessions/${savedId}`);
-        if (cancelled) return;
-
-        const { session, logs } = res.data;
-        if (session.stage === 'CANCELLED' || session.stage === 'EXPIRED') {
-          window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
-          return;
-        }
-
-        setActiveSession(session);
-        if (
-          session.collectedEntities.selectedPetIds &&
-          session.collectedEntities.selectedPetIds.length > 0
-        ) {
-          setSelectedPetIdsState(session.collectedEntities.selectedPetIds);
-        } else if (session.petId) {
-          setSelectedPetIdsState([session.petId]);
-        }
-
-        const restored: ChatMessage[] = [INTRO_MESSAGE];
-        for (const log of logs) {
-          if (log.userPrompt) {
-            msgSeqRef.current += 1;
-            restored.push({
-              id: `u-restored-${log.logId}`,
-              sender: 'user',
-              text: log.userPrompt,
-            });
-          }
-          if (log.aiResponse) {
-            msgSeqRef.current += 1;
-            restored.push({
-              id: `a-restored-${log.logId}`,
-              sender: 'assistant',
-              text: log.aiResponse,
-              urgent: log.flaggedUrgent,
-            });
-          }
-        }
-        if (
-          session.collectedEntities.lastBookingDraft &&
-          restored.length > 1 &&
-          restored[restored.length - 1].sender === 'assistant'
-        ) {
-          restored[restored.length - 1].bookingDraft =
-            session.collectedEntities.lastBookingDraft;
-        }
-        setMessages(restored);
-      } catch {
-        if (!cancelled && typeof window !== 'undefined') {
-          window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const persistSessionId = (id: string | null) => {
     if (typeof window === 'undefined') return;
     if (id) {
+      window.localStorage.setItem(SESSION_STORAGE_KEY, id);
       window.sessionStorage.setItem(SESSION_STORAGE_KEY, id);
+      window.sessionStorage.removeItem(MANUAL_NEW_SESSION_FLAG);
     } else {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
       window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
     }
   };
 
   const resetSessionLocal = (notice?: string) => {
     persistSessionId(null);
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem(MANUAL_NEW_SESSION_FLAG, '1');
+    }
     setActiveSession(null);
     setMessages([INTRO_MESSAGE]);
     setSessionNotice(notice ?? null);
   };
 
-  const restoreLogsIntoMessages = (
+  const applyRestoredSession = (
     session: AssistantSessionRecord,
     logs: AssistantSessionLogEntry[]
   ) => {
+    setActiveSession(session);
+    persistSessionId(session.sessionId);
+    if (
+      session.collectedEntities.selectedPetIds &&
+      session.collectedEntities.selectedPetIds.length > 0
+    ) {
+      setSelectedPetIdsState(session.collectedEntities.selectedPetIds);
+    } else if (session.petId) {
+      setSelectedPetIdsState([session.petId]);
+    }
     const restored: ChatMessage[] = [INTRO_MESSAGE];
     for (const log of logs) {
       if (log.userPrompt) {
@@ -234,34 +183,95 @@ export default function CareAssistantPage() {
     setMessages(restored);
   };
 
+  // Restore persistent assistant session & conversation turns across navigation / reloads
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (window.sessionStorage.getItem(MANUAL_NEW_SESSION_FLAG) === '1') {
+      return;
+    }
+
+    const savedId =
+      window.localStorage.getItem(SESSION_STORAGE_KEY) ||
+      window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        let targetId = savedId;
+        if (targetId) {
+          try {
+            const res = await api.get<{
+              session: AssistantSessionRecord;
+              logs: AssistantSessionLogEntry[];
+            }>(`/assistant/sessions/${targetId}`);
+            if (cancelled) return;
+            if (res.data.session.stage !== 'CANCELLED' && res.data.session.stage !== 'EXPIRED') {
+              applyRestoredSession(res.data.session, res.data.logs);
+              return;
+            }
+          } catch {
+            persistSessionId(null);
+            targetId = null;
+          }
+        }
+
+        if (!targetId) {
+          const listRes = await api.get<{ sessions: AssistantSessionRecord[] }>('/assistant/sessions');
+          if (cancelled) return;
+          const active = (listRes.data.sessions || []).find(
+            (s) => s.stage !== 'CANCELLED' && s.stage !== 'EXPIRED'
+          );
+          if (!active) return;
+
+          const detailRes = await api.get<{
+            session: AssistantSessionRecord;
+            logs: AssistantSessionLogEntry[];
+          }>(`/assistant/sessions/${active.sessionId}`);
+          if (cancelled) return;
+          applyRestoredSession(detailRes.data.session, detailRes.data.logs);
+        }
+      } catch {
+        // Ignore transient restore errors
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handlePetSelectionChange = async (nextPetIds: number[]) => {
     if (nextPetIds.length === 0 || chatMutation.isPending || switchingSession) return;
-    setSelectedPetIdsState(nextPetIds);
-    setSwitchingSession(true);
+    const deduplicated = Array.from(new Set(nextPetIds));
+    setSelectedPetIdsState(deduplicated);
 
     const namesLabel = pets
-      .filter((p) => nextPetIds.includes(p.pet_id))
+      .filter((p) => deduplicated.includes(p.pet_id))
       .map((p) => p.name)
       .join(', ');
 
-    try {
-      const res = await api.get<{
-        matchedSession: AssistantSessionRecord | null;
-        matchedLogs: AssistantSessionLogEntry[];
-      }>('/assistant/sessions', {
-        params: { pet_ids: nextPetIds.join(',') },
-      });
+    if (!activeSession) {
+      setSessionNotice(`Selected ${namesLabel} for your conversation context.`);
+      return;
+    }
 
-      if (res.data.matchedSession) {
-        setActiveSession(res.data.matchedSession);
-        persistSessionId(res.data.matchedSession.sessionId);
-        restoreLogsIntoMessages(res.data.matchedSession, res.data.matchedLogs);
-        setSessionNotice(`Loaded past conversation for ${namesLabel}.`);
-      } else {
-        resetSessionLocal(`Started a new session for ${namesLabel}.`);
+    setSwitchingSession(true);
+    try {
+      const res = await api.patch<{ session: AssistantSessionRecord }>(
+        `/assistant/sessions/${activeSession.sessionId}`,
+        {
+          action: 'UPDATE_PET_CONTEXT',
+          state_version: activeSession.stateVersion,
+          pet_ids: deduplicated,
+        }
+      );
+      if (res.data?.session) {
+        setActiveSession(res.data.session);
       }
+      setSessionNotice(`Updated pet context to ${namesLabel}. Conversation history kept intact.`);
     } catch {
-      resetSessionLocal(`Started a new session for ${namesLabel}.`);
+      setSessionNotice(`Updated pet context to ${namesLabel} for your next message.`);
     } finally {
       setSwitchingSession(false);
     }
@@ -364,6 +374,13 @@ export default function CareAssistantPage() {
     },
   });
 
+  useEffect(() => {
+    const el = chatScrollRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages, chatMutation.isPending]);
+
   const resumeDraftMutation = useMutation({
     mutationFn: async () => {
       if (!activeSession) throw new Error('No active session');
@@ -410,11 +427,18 @@ export default function CareAssistantPage() {
     },
     onSuccess: (data) => {
       const count = data?.redacted_log_count ?? 0;
+      setConfirmRedactOpen(false);
+      toast({
+        variant: 'info',
+        title: 'Chat transcripts erased',
+        description: `${count} turn(s) redacted from your session history.`,
+      });
       resetSessionLocal(
         `Session chat transcripts erased (${count} log record(s) scrubbed; anonymized safety-rule telemetry retained).`
       );
     },
     onError: (err) => {
+      setConfirmRedactOpen(false);
       setSessionNotice(getApiErrorMessage(err, 'Could not redact assistant session.'));
     },
   });
@@ -513,23 +537,39 @@ export default function CareAssistantPage() {
             </div>
             <span className="text-[10px] text-slate-400">
               {selectedPets.length > 1
-                ? `${selectedPets.length} pets selected for shared symptoms`
-                : 'Select 1 or more pets • Switching auto-loads or starts a new chat'}
+                ? `${selectedPets.length} pets selected • Context updates in your active chat`
+                : 'Select 1 or more pets • Switching pets updates context without resetting your chat'}
             </span>
           </div>
         )}
       </div>
 
-      {/* Safety Guardrail Banner */}
-      <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start gap-2.5">
-        <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-        <div>
-          <span className="font-bold">
-            PROVISIONAL / NON-DIAGNOSTIC PROTOTYPE (Pending Formal Veterinarian Sign-Off):
-          </span>{' '}
-          This assistant does not diagnose diseases or prescribe medications. Clinical rules are
-          derived from cited veterinary references and surface immediate emergency and
-          contraindication holds prior to language-model generation.
+      {/* Safety Guardrail & Privacy Disclosure Banners */}
+      <div className="space-y-2">
+        <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start gap-2.5">
+          <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-bold">
+              PROVISIONAL / NON-DIAGNOSTIC PROTOTYPE (Pending Formal Veterinarian Sign-Off):
+            </span>{' '}
+            This assistant does not diagnose diseases or prescribe medications. Clinical rules are
+            derived from cited veterinary references and surface immediate emergency and
+            contraindication holds prior to language-model generation.
+          </div>
+        </div>
+
+        <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-[11px] text-slate-700 flex items-start gap-2.5">
+          <Lock className="h-3.5 w-3.5 text-emerald-700 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-bold text-slate-900">Conversation Privacy &amp; Purpose Notice:</span>{' '}
+            Your chat belongs solely to your account and is never visible to veterinarians or clinic
+            staff unless you explicitly forward a visit summary. Ordinary pet health questions are
+            not monitored or logged in general audit history; limited automated checks exist strictly
+            for severe platform safety risks (harassment, spam, sensitive PII, or dangerous
+            misinformation), with full transcripts withheld from moderation review. You can erase your
+            chat anytime using controls supporting your data privacy rights under the Philippine Data
+            Privacy Act of 2012 (RA 10173).
+          </div>
         </div>
       </div>
 
@@ -565,7 +605,7 @@ export default function CareAssistantPage() {
             disabled={chatMutation.isPending}
             onClick={() => resetSessionLocal('Started a new assistant session.')}
           >
-            <RotateCcw className="h-3 w-3 mr-1" /> New Session
+            <RotateCcw className="h-3 w-3 mr-1" /> New Conversation
           </Button>
           {activeSession && (
             <Button
@@ -574,7 +614,7 @@ export default function CareAssistantPage() {
               size="sm"
               className="h-7 text-[11px] bg-white text-red-700 hover:text-red-800 border-red-200 hover:bg-red-50"
               disabled={redactSessionMutation.isPending}
-              onClick={() => redactSessionMutation.mutate()}
+              onClick={() => setConfirmRedactOpen(true)}
             >
               <Trash2 className="h-3 w-3 mr-1" />
               {redactSessionMutation.isPending ? 'Erasing...' : 'Erase Chat (Redact)'}
@@ -629,7 +669,7 @@ export default function CareAssistantPage() {
         </CardHeader>
 
         <CardContent className="p-4 space-y-4">
-          <div className="space-y-3 min-h-[34vh] max-h-[58dvh] overflow-y-auto pr-1">
+          <div ref={chatScrollRef} className="space-y-3 min-h-[34vh] max-h-[58dvh] overflow-y-auto pr-1">
             {messages.map((m) => (
               <div
                 key={m.id}
@@ -707,8 +747,13 @@ export default function CareAssistantPage() {
 
             {chatMutation.isPending && (
               <div className="flex justify-start">
-                <div className="rounded-xl px-3.5 py-2.5 text-xs bg-slate-100 text-slate-500 italic">
-                  Petta AI is typing...
+                <div className="rounded-xl px-3.5 py-2.5 text-xs bg-slate-100 text-slate-600 inline-flex items-center gap-2">
+                  <span className="inline-flex gap-1" aria-hidden="true">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-bounce [animation-delay:0ms]" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-bounce [animation-delay:150ms]" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-bounce [animation-delay:300ms]" />
+                  </span>
+                  <span>Evaluating safety rules &amp; composing guidance...</span>
                 </div>
               </div>
             )}
@@ -771,6 +816,16 @@ export default function CareAssistantPage() {
           }}
         />
       )}
+
+      <ConfirmDialog
+        open={confirmRedactOpen}
+        onOpenChange={setConfirmRedactOpen}
+        title="Erase & redact chat transcript?"
+        description="This permanently scrubs all conversation messages in this session while retaining anonymized safety telemetry. Cancelled drafts cannot be recovered."
+        confirmLabel="Erase Transcript"
+        loading={redactSessionMutation.isPending}
+        onConfirm={() => redactSessionMutation.mutate()}
+      />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDb, type SqlParam } from '@/lib/db';
 import { forbiddenResponse, getSessionUser, hasRole, unauthorizedResponse } from '@/lib/auth';
+import { hydrateAppointmentsWithPets } from '@/lib/services/appointments';
 import { getAssignedActiveClinicIds } from '@/lib/services/clinic-access';
 import { formatLocalDate, getDayOfWeekFromDate } from '@/lib/slots';
 
@@ -16,6 +17,7 @@ export async function GET(request: Request) {
   const dateFilter = searchParams.get('date');
   const monthFilter = searchParams.get('month');
   const clinicParam = searchParams.get('clinic_id');
+  const vetParam = searchParams.get('vet_id');
   const statusFilter = searchParams.get('status') || 'all';
   const query = (searchParams.get('q') || '').trim().toLowerCase();
 
@@ -72,7 +74,7 @@ export async function GET(request: Request) {
 
   const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
 
-  let appointments = await db.all<Record<string, unknown>>(
+  const rawAppointments = await db.all<Record<string, unknown> & { appt_id: number | string; pet_id: number | string; pet_name: string }>(
     `SELECT
        a.*, p.name as pet_name, p.species as pet_species, p.breed as pet_breed,
        p.microchip_id, p.allergies,
@@ -89,14 +91,26 @@ export async function GET(request: Request) {
     params
   );
 
+  let appointments = await hydrateAppointmentsWithPets(db, rawAppointments);
+
   if (statusFilter !== 'all') {
     appointments = appointments.filter((a) => a.status === statusFilter);
+  }
+
+  if (vetParam && vetParam !== 'all') {
+    if (vetParam === 'unassigned') {
+      appointments = appointments.filter((a) => a.attending_vet_id == null);
+    } else if (Number.isInteger(Number(vetParam))) {
+      const targetVetId = Number(vetParam);
+      appointments = appointments.filter((a) => Number(a.attending_vet_id) === targetVetId);
+    }
   }
 
   if (query) {
     appointments = appointments.filter(
       (a) =>
         String(a.pet_name || '').toLowerCase().includes(query) ||
+        a.pet_names.some((name) => name.toLowerCase().includes(query)) ||
         String(a.owner_name || '').toLowerCase().includes(query) ||
         String(a.service_type || '').toLowerCase().includes(query) ||
         String(a.vet_name || '').toLowerCase().includes(query) ||
