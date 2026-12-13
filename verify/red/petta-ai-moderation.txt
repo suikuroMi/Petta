@@ -1,0 +1,39 @@
+Model Petta core safety, privacy, alert & weight properties. 84 states, 316 transitions, deepest path 6.
+Exhaustive. Every reachable state was visited, so a pass is a proof for this model and these bounds.
+  assumes bounded counters (reviewsCount <= 2, resolvedAlertHistory <= 1, weightCount <= 1) for finite exhaustive model checking
+  assumes actions execute Petta real Zod validation schemas, clinical safety governor, and AI moderation modules
+  assumes strong fairness across operator actions
+FAIL  inv:never-auto-suspend-user. AI moderation must never auto-suspend accounts (and 83 more).
+pass  inv:single-unresolved-alert-per-dedupe-key. 84 states checked, exhaustive
+pass  inv:pii-masked-and-microchip-preserved. 84 states checked, exhaustive
+pass  inv:positive-bounded-weight. 84 states checked, exhaustive
+pass  inv:resolved-alert-leaves-no-unresolved-flag. 84 states checked, exhaustive
+pass  guard:receiveEmergencyChat. 168 enabled and refused cases agree with the implementation, exhaustive
+FAIL  post:receiveEmergencyChat. it is false (and 7 more). Steps: receiveEmergencyChat("seizure").
+pass  guard:receiveSafeChatWithMicrochip. 84 enabled and refused cases agree with the implementation, exhaustive
+pass  post:receiveSafeChatWithMicrochip. 42 transitions checked, exhaustive
+pass  guard:revealContext. 252 enabled and refused cases agree with the implementation, exhaustive
+pass  post:revealContext. 40 transitions checked, exhaustive
+pass  guard:reviewFlag. 336 enabled and refused cases agree with the implementation, exhaustive
+pass  post:reviewFlag. 120 transitions checked, exhaustive
+pass  guard:updateAlert. 252 enabled and refused cases agree with the implementation, exhaustive
+pass  post:updateAlert. 64 transitions checked, exhaustive
+pass  guard:recordWeight. 336 enabled and refused cases agree with the implementation, exhaustive
+pass  post:recordWeight. 42 transitions checked, exhaustive
+pass  pure. no apply changed its input
+pass  deadlock. every state has a step or is a stopping point, exhaustive
+pass  coverage. every step was possible somewhere, 6 of 6
+pass  live:every-open-alert-can-resolve. holds from 32 states under strong fairness, exhaustive
+pass  live:every-pending-flag-can-settle. holds from 48 states under strong fairness, exhaustive
+node : (node:21952) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of 
+file:///C:/Users/Admin/Desktop/Petta/lib/services/ai-moderation.ts is not specified and it doesn't parse as CommonJS.
+At line:4 char:11
++ $redLog = node --import ./tests/register-ts-paths.mjs verify/red/tmp- ...
++           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ((node:21952) [M...se as CommonJS.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to \\?\C:\Users\Admin\Desktop\Petta\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+

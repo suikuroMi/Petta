@@ -1,0 +1,1 @@
+FAIL planted clinic-governance test (mock check on throwaway branch): 1 failed - inactive clinic accepted assignment
