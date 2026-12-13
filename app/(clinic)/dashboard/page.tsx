@@ -273,14 +273,22 @@ export default function ClinicDashboard() {
     <div className="w-full max-w-6xl mx-auto px-[clamp(0.75rem,3vw,1.5rem)] py-[clamp(1rem,2.5vh,1.75rem)] space-y-[clamp(1rem,2.5vh,1.5rem)] overflow-x-hidden">
       {/* Pinned Critical & High-Severity Alerts Strip */}
       {criticalOrHighAlerts.length > 0 && (
-        <div className="p-3.5 bg-red-50 border border-red-300 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-red-900">
-          <div className="flex items-start gap-2">
+        <div className="p-3.5 bg-red-50/90 border border-red-200 border-l-4 border-l-red-600 rounded-xl shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-red-900 transition-shadow duration-200 hover:shadow-md">
+          <div className="flex items-start gap-2.5">
             <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold">
-                {criticalOrHighAlerts.length} Urgent Clinic Alert
-                {criticalOrHighAlerts.length === 1 ? '' : 's'} Requiring Attention
-              </p>
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <p className="font-bold">
+                  {criticalOrHighAlerts.length} Urgent Clinic Alert
+                  {criticalOrHighAlerts.length === 1 ? '' : 's'} Requiring Attention
+                </p>
+                <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-red-600 text-white">
+                  {criticalOrHighAlerts[0].severity}
+                </span>
+                <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-white/90 text-red-800 border border-red-200">
+                  {criticalOrHighAlerts[0].review_status}
+                </span>
+              </div>
               <p className="text-red-800">{criticalOrHighAlerts[0].title}</p>
             </div>
           </div>

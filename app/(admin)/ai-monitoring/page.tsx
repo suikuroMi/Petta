@@ -355,7 +355,19 @@ export default function AdminAiMonitoringPage() {
       ) : (
         <div className="space-y-3">
           {flags.map((flag) => (
-            <Card key={flag.flag_id} className="p-4 space-y-3">
+            <Card
+              key={flag.flag_id}
+              className={cn(
+                'p-4 space-y-3 transition-shadow duration-200 hover:shadow-md border-l-4',
+                flag.severity === 'critical'
+                  ? 'border-l-red-600'
+                  : flag.severity === 'high'
+                  ? 'border-l-amber-500'
+                  : flag.severity === 'medium'
+                  ? 'border-l-sky-500'
+                  : 'border-l-slate-300'
+              )}
+            >
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span

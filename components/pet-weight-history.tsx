@@ -305,6 +305,13 @@ export function PetWeightHistory({
               role="img"
               aria-label={`Weight progression chart for ${pet.name}`}
             >
+              <defs>
+                <linearGradient id="pettaWeightFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#059669" stopOpacity="0.18" />
+                  <stop offset="100%" stopColor="#059669" stopOpacity="0.01" />
+                </linearGradient>
+              </defs>
+
               {/* Horizontal Gridlines & Y-axis Labels */}
               {[0, 0.5, 1].map((t) => {
                 const y = 28 + t * 108;
@@ -331,16 +338,24 @@ export function PetWeightHistory({
                 );
               })}
 
-              {/* Line path */}
+              {/* Subtle gradient area fill + line path */}
               {chronological.length >= 2 && (
-                <polyline
-                  fill="none"
-                  stroke="#059669"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  points={polylinePoints}
-                />
+                <>
+                  <polygon
+                    fill="url(#pettaWeightFill)"
+                    points={`${chartCoords[0].x.toFixed(1)},136 ${polylinePoints} ${chartCoords[
+                      chartCoords.length - 1
+                    ].x.toFixed(1)},136`}
+                  />
+                  <polyline
+                    fill="none"
+                    stroke="#059669"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points={polylinePoints}
+                  />
+                </>
               )}
 
               {/* Data Points */}
@@ -355,6 +370,15 @@ export function PetWeightHistory({
                     onMouseEnter={() => setHoveredIdx(idx)}
                     onClick={() => setHoveredIdx(idx)}
                   >
+                    {isActive && (
+                      <circle
+                        cx={pt.x}
+                        cy={pt.y}
+                        r={10}
+                        fill={isLoss ? '#d97706' : '#059669'}
+                        fillOpacity="0.16"
+                      />
+                    )}
                     <circle
                       cx={pt.x}
                       cy={pt.y}

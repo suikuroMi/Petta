@@ -143,10 +143,12 @@ export default function ClinicAlertsPage() {
                 <Card
                   key={alert.alert_id}
                   className={cn(
-                    'p-4 space-y-2.5',
+                    'p-4 space-y-2.5 transition-shadow duration-200 hover:shadow-md',
                     isCritical && alert.review_status !== 'resolved'
-                      ? 'border-red-300 bg-red-50/40'
-                      : ''
+                      ? 'border-red-200 border-l-4 border-l-red-600 bg-red-50/40'
+                      : alert.review_status === 'resolved'
+                      ? 'opacity-85 bg-slate-50/50'
+                      : 'border-l-4 border-l-slate-300'
                   )}
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
