@@ -5,7 +5,6 @@ import { AuthGuard } from '@/components/auth-guard';
 
 const ADMIN_NAV = [
   { label: 'Clinic Governance', href: '/clinics' },
-  { label: 'Queue Monitor', href: '/dashboard' },
 ];
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
