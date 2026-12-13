@@ -9,6 +9,7 @@ import {
   type IdentifierBackfillReport,
   type MigrationQueryExecutor,
 } from '@/lib/migrations/001-backfill-identifiers';
+import { backfillSystemEnhancements } from '@/lib/migrations/002-backfill-enhancements';
 
 export type MigrationEngine = 'sqlite' | 'postgres';
 
@@ -16,7 +17,8 @@ export type MigrationEngine = 'sqlite' | 'postgres';
 export const POSTGRES_MIGRATION_ADVISORY_LOCK_ID = 73772001;
 
 export const MIGRATION_001_VERSION = '001_clinical_intelligence_foundation';
-export const LATEST_MIGRATION_VERSION = MIGRATION_001_VERSION;
+export const MIGRATION_002_VERSION = '002_system_enhancements';
+export const LATEST_MIGRATION_VERSION = MIGRATION_002_VERSION;
 
 export interface MigrationSpec {
   version: string;
@@ -36,6 +38,13 @@ export const REGISTERED_MIGRATIONS: readonly MigrationSpec[] = [
     sqliteFile: '001_clinical_intelligence_foundation.sql',
     postgresFile: '001_clinical_intelligence_foundation.postgres.sql',
     afterDdl: (tx, opts) => backfillLegacyPetIdentifiers(tx, opts),
+  },
+  {
+    version: MIGRATION_002_VERSION,
+    name: 'Pet weight tracking, AI moderation flags, clinic governance, audit logs & urgent alerts',
+    sqliteFile: '002_system_enhancements.sql',
+    postgresFile: '002_system_enhancements.postgres.sql',
+    afterDdl: (tx) => backfillSystemEnhancements(tx),
   },
 ];
 

@@ -20,6 +20,14 @@ export interface User {
   clinic_name?: string | null;
   license_number?: string | null;
   specialization?: string | null;
+  is_active?: boolean;
+  staff_permissions?: string | null;
+  assigned_clinics?: Array<{
+    clinic_id: number;
+    clinic_name: string;
+    is_primary: boolean;
+    is_active: boolean;
+  }>;
   created_at: string;
 }
 
@@ -76,11 +84,17 @@ export interface Clinic {
   location: string;
   address_detail?: string | null;
   contact_info: string;
+  email?: string | null;
+  operating_hours?: string | null;
   services_offered: string;
   slot_duration_minutes: number;
   concurrent_vets: number;
   default_max_per_slot: number;
   verified: boolean;
+  is_active?: boolean;
+  total_appointments?: number;
+  staff_count?: number;
+  vet_count?: number;
   created_at?: string;
 }
 
@@ -225,6 +239,7 @@ export interface ProvenanceRef {
   sourceTable:
     | 'pets'
     | 'pet_identifiers'
+    | 'pet_weight_records'
     | 'medical_records'
     | 'vaccination_ledger'
     | 'appointments';
@@ -538,4 +553,204 @@ export interface SharedChatSummary {
   appt_id?: number | null;
   summary_text: string;
   created_at: string;
+}
+
+// ---------------------------------------------------------------------------
+// System Enhancement Types (Weight Tracking, AI Flagging, Governance, Audit, Alerts)
+// ---------------------------------------------------------------------------
+
+export interface PetWeightRecord {
+  weight_record_id: number;
+  pet_id: number;
+  clinic_id: number | null;
+  clinic_name?: string | null;
+  recorded_by_user_id: number;
+  recorded_by_name?: string;
+  recorded_by_role?: UserRole;
+  medical_record_id?: number | null;
+  weight_kg: number;
+  measured_at: string;
+  notes?: string | null;
+  created_at: string;
+  delta_kg?: number | null;
+  delta_pct?: number | null;
+}
+
+export type AiFlagCategory =
+  | 'critical'
+  | 'urgent_medical_concern'
+  | 'medical_concern'
+  | 'inappropriate_content'
+  | 'spam'
+  | 'privacy_risk'
+  | 'misinformation_risk'
+  | 'needs_human_review';
+
+export type AiFlagSeverity = 'low' | 'medium' | 'high' | 'critical';
+
+export type AiFlagReviewStatus = 'pending' | 'confirmed' | 'dismissed' | 'resolved';
+
+export interface AiChatFlag {
+  flag_id: number;
+  log_id: number;
+  session_id: string | null;
+  owner_user_id: number;
+  owner_ref?: string;
+  pet_id: number | null;
+  pet_name?: string | null;
+  clinic_id: number | null;
+  clinic_name?: string | null;
+  category: AiFlagCategory;
+  severity: AiFlagSeverity;
+  confidence_score: number;
+  explanation: string;
+  redacted_snippet?: string | null;
+  detector_source: string;
+  review_status: AiFlagReviewStatus;
+  detected_at: string;
+  reviewed_at?: string | null;
+  reviewed_by?: number | null;
+  reviewed_by_name?: string | null;
+  created_at: string;
+  updated_at: string;
+  reviews?: AiFlagReview[];
+}
+
+export interface AiFlagReview {
+  review_id: number;
+  flag_id: number;
+  reviewer_user_id: number;
+  reviewer_name?: string;
+  reviewer_role: 'vet' | 'staff' | 'admin';
+  previous_status: AiFlagReviewStatus;
+  decision_status: 'confirmed' | 'dismissed' | 'resolved';
+  review_notes?: string | null;
+  created_at: string;
+}
+
+export interface AiMonitoringSummary {
+  total_flagged_conversations: number;
+  total_flags: number;
+  critical_alerts: number;
+  high_severity_alerts: number;
+  medical_concerns: number;
+  inappropriate_content: number;
+  spam_detections: number;
+  privacy_risks: number;
+  pending_human_reviews: number;
+  resolved_flags: number;
+  dismissed_flags: number;
+}
+
+export type AuditRecordType =
+  | 'pet'
+  | 'weight_record'
+  | 'medical_record'
+  | 'vaccination_record'
+  | 'appointment'
+  | 'clinic'
+  | 'user_account'
+  | 'staff_assignment'
+  | 'vet_assignment'
+  | 'ai_flag'
+  | 'ai_flag_review'
+  | 'chat_context_access'
+  | 'alert_notification';
+
+export interface AuditLogEntry {
+  audit_id: number;
+  record_type: AuditRecordType;
+  record_id: string;
+  action: string;
+  previous_value_json?: string | null;
+  new_value_json?: string | null;
+  actor_user_id?: number | null;
+  actor_name?: string | null;
+  actor_role: string;
+  clinic_id?: number | null;
+  clinic_name?: string | null;
+  pet_id?: number | null;
+  pet_name?: string | null;
+  metadata_json?: string | null;
+  created_at: string;
+}
+
+export interface ClinicStaffAssignment {
+  assignment_id: number;
+  user_id: number;
+  user_name?: string;
+  user_email?: string;
+  user_active?: boolean;
+  clinic_id: number;
+  clinic_name?: string;
+  clinic_active?: boolean;
+  role_title?: string | null;
+  permissions_json: string;
+  is_primary: boolean;
+  is_active: boolean;
+  assigned_by?: number | null;
+  assigned_by_name?: string | null;
+  assigned_at: string;
+  unassigned_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VetClinicAssignment {
+  assignment_id: number;
+  vet_id: number;
+  vet_name?: string;
+  vet_email?: string;
+  license_number?: string | null;
+  specialization?: string | null;
+  vet_active?: boolean;
+  clinic_id: number;
+  clinic_name?: string;
+  clinic_active?: boolean;
+  is_primary: boolean;
+  is_active: boolean;
+  assigned_by?: number | null;
+  assigned_by_name?: string | null;
+  assigned_at: string;
+  unassigned_at?: string | null;
+  notes?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type AlertCategory =
+  | 'critical_ai_medical'
+  | 'urgent_medical_concern'
+  | 'pending_appointment'
+  | 'clinic_update'
+  | 'ai_moderation_review';
+
+export type AlertReviewStatus = 'open' | 'acknowledged' | 'resolved';
+
+export interface AlertNotification {
+  alert_id: number;
+  dedupe_key?: string | null;
+  recipient_user_id?: number | null;
+  clinic_id?: number | null;
+  clinic_name?: string | null;
+  pet_id?: number | null;
+  pet_name?: string | null;
+  appt_id?: number | null;
+  flag_id?: number | null;
+  session_id?: string | null;
+  assigned_user_id?: number | null;
+  assigned_user_name?: string | null;
+  category: AlertCategory;
+  severity: AiFlagSeverity;
+  title: string;
+  message: string;
+  review_status: AlertReviewStatus;
+  acknowledged_by?: number | null;
+  acknowledged_by_name?: string | null;
+  acknowledged_at?: string | null;
+  resolved_by?: number | null;
+  resolved_by_name?: string | null;
+  resolved_at?: string | null;
+  created_at: string;
+  updated_at: string;
 }

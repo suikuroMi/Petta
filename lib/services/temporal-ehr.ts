@@ -566,6 +566,19 @@ export async function buildPatientClinicalSnapshot(
   }
 
   // 6. Multi-Record Derived Weight Trajectory & Weight Conflict Detection
+  const standaloneWeightRows = await db.all<{
+    weight_record_id: number | string;
+    weight_kg: number | string;
+    measured_at: string;
+    created_at: string | Date;
+  }>(
+    `SELECT weight_record_id, weight_kg, measured_at, created_at
+     FROM pet_weight_records
+     WHERE pet_id = ? AND medical_record_id IS NULL
+     ORDER BY measured_at ASC, weight_record_id ASC`,
+    [petId]
+  ).catch(() => []);
+
   const vetWeightRows = medicalRows
     .filter(
       (mr) => mr.weight_kg !== null && mr.weight_kg !== undefined && Number(mr.weight_kg) > 0
@@ -580,19 +593,38 @@ export async function buildPatientClinicalSnapshot(
         : a.isoDate.localeCompare(b.isoDate)
     );
 
-  const vetPoints = vetWeightRows.map((mr) => ({
-    date: mr.isoDate,
-    weightKg: Number(mr.weight_kg),
+  const combinedClinicalWeights = [
+    ...vetWeightRows.map((mr) => ({
+      date: mr.isoDate,
+      weightKg: Number(mr.weight_kg),
+      recordId: Number(mr.record_id),
+      sourceTable: 'medical_records' as const,
+      recordedAt: toIsoTimestamp(mr.created_at),
+    })),
+    ...standaloneWeightRows.map((wr) => ({
+      date: toIsoDateOnly(wr.measured_at) ?? todayStr,
+      weightKg: Number(wr.weight_kg),
+      recordId: Number(wr.weight_record_id),
+      sourceTable: 'pet_weight_records' as const,
+      recordedAt: toIsoTimestamp(wr.created_at),
+    })),
+  ].sort((a, b) =>
+    a.date === b.date ? a.recordId - b.recordId : a.date.localeCompare(b.date)
+  );
+
+  const vetPoints = combinedClinicalWeights.map((w) => ({
+    date: w.date,
+    weightKg: w.weightKg,
     authority: 'vet_verified' as const,
-    recordId: Number(mr.record_id),
+    recordId: w.recordId,
   }));
 
-  const weightProvenance: ProvenanceRef[] = vetWeightRows.map((mr) => ({
-    sourceTable: 'medical_records',
-    sourceRecordId: Number(mr.record_id),
+  const weightProvenance: ProvenanceRef[] = combinedClinicalWeights.map((w) => ({
+    sourceTable: w.sourceTable,
+    sourceRecordId: w.recordId,
     authority: 'vet_verified',
-    observedAt: mr.isoDate,
-    recordedAt: toIsoTimestamp(mr.created_at),
+    observedAt: w.date,
+    recordedAt: w.recordedAt,
   }));
 
   const profileWeight =

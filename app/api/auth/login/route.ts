@@ -20,9 +20,10 @@ export async function POST(request: Request) {
     const normalizedEmail = parsed.data.email.toLowerCase();
     const db = await getDb();
 
-    const row = await db.get<User & { password_hash: string }>(
+    const row = await db.get<User & { password_hash: string; is_active: number | null }>(
       `SELECT u.user_id, u.full_name, u.email, u.password_hash, u.phone_number, u.role,
-              u.clinic_id, c.clinic_name, u.license_number, u.specialization, u.created_at
+              u.clinic_id, c.clinic_name, u.license_number, u.specialization,
+              u.is_active, u.staff_permissions, u.created_at
        FROM users u
        LEFT JOIN clinics c ON c.clinic_id = u.clinic_id
        WHERE u.email = ?`,
@@ -31,6 +32,13 @@ export async function POST(request: Request) {
 
     if (!row || !verifyPassword(parsed.data.password, row.password_hash)) {
       return NextResponse.json({ message: 'Invalid email or password' }, { status: 401 });
+    }
+
+    if (row.is_active === 0) {
+      return NextResponse.json(
+        { message: 'This account has been deactivated. Contact a system administrator.' },
+        { status: 403 }
+      );
     }
 
     const user: User = {
@@ -43,6 +51,8 @@ export async function POST(request: Request) {
       clinic_name: row.clinic_name,
       license_number: row.license_number,
       specialization: row.specialization,
+      is_active: row.is_active !== 0,
+      staff_permissions: row.staff_permissions,
       created_at: row.created_at,
     };
     const sessionId = await createSession(user.user_id);

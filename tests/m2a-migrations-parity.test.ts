@@ -14,6 +14,7 @@ import {
   createPgSessionMigrationTarget,
   createSqliteMigrationTarget,
   MIGRATION_001_VERSION,
+  MIGRATION_002_VERSION,
   PendingMigrationsError,
   POSTGRES_MIGRATION_ADVISORY_LOCK_ID,
   redactDatabaseUrl,
@@ -117,8 +118,8 @@ function canonicalizeCheckExpression(rawCheck: string): string {
   if (/^check\s*\(/i.test(s)) {
     s = s.replace(/^check\s*/i, '').trim();
   }
-  // Strip Postgres type casts such as `'active'::text` or `ARRAY[...]::text[]` without consuming ARRAY's closing `]`
-  s = s.replace(/::[a-zA-Z0-9_]+(?:\[\])?/g, '');
+  // Strip Postgres type casts such as `'active'::text`, `0::double precision`, or `ARRAY[...]::text[]`
+  s = s.replace(/::(?:double\s+precision|character\s+varying|[a-zA-Z0-9_]+(?:\[\])?)/gi, '');
   // Convert Postgres `col = ANY (ARRAY['a', 'b'])` or `col = ANY (ARRAY[0, 1])` into `col in ('a', 'b')`
   s = s.replace(/=\s*any\s*\(\s*array\[([^\]]+)\]\s*\)/gi, 'in ($1)');
   // Normalize not-equal operator (`<>` in pg_get_constraintdef vs `!=` in SQLite DDL)
@@ -543,7 +544,7 @@ describe('Milestone 2a: Atomic Migrations, Shared TS Identifier Backfill, Constr
       assert.equal(sqliteDry.dryRun, true);
       assert.equal(sqliteDry.bootstrappedBaseSchema, true);
       assert.deepEqual(sqliteDry.applied, []);
-      assert.deepEqual(sqliteDry.wouldApply, [MIGRATION_001_VERSION]);
+      assert.deepEqual(sqliteDry.wouldApply, [MIGRATION_001_VERSION, MIGRATION_002_VERSION]);
 
       const sqliteTablesAfterDry = sqlite
         .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
@@ -558,7 +559,7 @@ describe('Milestone 2a: Atomic Migrations, Shared TS Identifier Backfill, Constr
       assert.equal(pgDry.dryRun, true);
       assert.equal(pgDry.bootstrappedBaseSchema, true);
       assert.deepEqual(pgDry.applied, []);
-      assert.deepEqual(pgDry.wouldApply, [MIGRATION_001_VERSION]);
+      assert.deepEqual(pgDry.wouldApply, [MIGRATION_001_VERSION, MIGRATION_002_VERSION]);
 
       const pgTablesAfterDry = await pg.query(
         `SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = 'public'`
@@ -571,11 +572,11 @@ describe('Milestone 2a: Atomic Migrations, Shared TS Identifier Backfill, Constr
 
       const sqliteApply = await runMigrations(createSqliteMigrationTarget(sqlite));
       assert.equal(sqliteApply.bootstrappedBaseSchema, true);
-      assert.deepEqual(sqliteApply.applied, [MIGRATION_001_VERSION]);
+      assert.deepEqual(sqliteApply.applied, [MIGRATION_001_VERSION, MIGRATION_002_VERSION]);
 
       const pgApply = await runMigrations(createPgSessionMigrationTarget(pg));
       assert.equal(pgApply.bootstrappedBaseSchema, true);
-      assert.deepEqual(pgApply.applied, [MIGRATION_001_VERSION]);
+      assert.deepEqual(pgApply.applied, [MIGRATION_001_VERSION, MIGRATION_002_VERSION]);
 
       const sqliteFinalTables = sqlite
         .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
@@ -583,8 +584,8 @@ describe('Milestone 2a: Atomic Migrations, Shared TS Identifier Backfill, Constr
       const pgFinalTables = await pg.query(
         `SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = 'public'`
       );
-      assert.equal(sqliteFinalTables.length, 13);
-      assert.equal(pgFinalTables.rows.length, 13);
+      assert.equal(sqliteFinalTables.length, 21);
+      assert.equal(pgFinalTables.rows.length, 21);
     } finally {
       sqlite.close();
       await pg.close();
@@ -717,7 +718,7 @@ describe('Milestone 2a: Atomic Migrations, Shared TS Identifier Backfill, Constr
       const pgRecovered = await runMigrations(createPgSessionMigrationTarget(pg));
 
       for (const res of [sqRecovered, pgRecovered]) {
-        assert.deepEqual(res.applied, [MIGRATION_001_VERSION]);
+        assert.deepEqual(res.applied, [MIGRATION_001_VERSION, MIGRATION_002_VERSION]);
         const report = res.backfillReports[MIGRATION_001_VERSION];
         assert.ok(report);
         assert.equal(report.scannedNonNullPets, 5);
@@ -793,9 +794,9 @@ describe('Milestone 2a: Atomic Migrations, Shared TS Identifier Backfill, Constr
       const sqThird = await runMigrations(createSqliteMigrationTarget(sqlite));
       const pgThird = await runMigrations(createPgSessionMigrationTarget(pg));
       assert.deepEqual(sqThird.applied, []);
-      assert.deepEqual(sqThird.skipped, [MIGRATION_001_VERSION]);
+      assert.deepEqual(sqThird.skipped, [MIGRATION_001_VERSION, MIGRATION_002_VERSION]);
       assert.deepEqual(pgThird.applied, []);
-      assert.deepEqual(pgThird.skipped, [MIGRATION_001_VERSION]);
+      assert.deepEqual(pgThird.skipped, [MIGRATION_001_VERSION, MIGRATION_002_VERSION]);
     } finally {
       sqlite.close();
       await pg.close();
@@ -1109,17 +1110,17 @@ describe('Milestone 2a: Atomic Migrations, Shared TS Identifier Backfill, Constr
         'Expected 100% normalized parity across all 9 unmigrated base tables'
       );
 
-      // Stage 2: Apply Migration 001 and compare all 13 tables including normalized CHECK expressions
+      // Stage 2: Apply Migrations 001 & 002 and compare all 21 tables including normalized CHECK expressions
       await runMigrations(createSqliteMigrationTarget(sqlite));
       await runMigrations(createPgSessionMigrationTarget(pg));
 
       const sqliteMigrated = extractSqliteSchema(sqlite);
       const pgMigrated = await extractPostgresSchema(pg);
-      assert.equal(Object.keys(sqliteMigrated).length, 13);
+      assert.equal(Object.keys(sqliteMigrated).length, 21);
       assert.deepStrictEqual(
         sqliteMigrated,
         pgMigrated,
-        'Expected 100% normalized parity across all 13 post-migration tables'
+        'Expected 100% normalized parity across all 21 post-migration tables'
       );
 
       const sqTriggers = (

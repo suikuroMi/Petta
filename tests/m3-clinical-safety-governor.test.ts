@@ -677,7 +677,10 @@ describe('Milestone 3: Asymmetric Extraction, Cited Rules & Stateless Clinical S
     try {
       const target = createPgSessionMigrationTarget(pg);
       const mig = await runMigrations(target);
-      assert.deepEqual(mig.applied, ['001_clinical_intelligence_foundation']);
+      assert.deepEqual(mig.applied, [
+        '001_clinical_intelligence_foundation',
+        '002_system_enhancements',
+      ]);
 
       await pg.query(
         `INSERT INTO users (user_id, full_name, email, password_hash, role)

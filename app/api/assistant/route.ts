@@ -3,6 +3,10 @@ import { getDb } from '@/lib/db';
 import { getSessionUser, unauthorizedResponse } from '@/lib/auth';
 import { recordAssistantDecisionLog } from '@/lib/services/ai-audit-log';
 import {
+  analyzeChatTurnWithOptionalLlm,
+  persistChatFlagsAndAlerts,
+} from '@/lib/services/ai-moderation';
+import {
   buildAssistantBookingDraft,
   hasBookingIntent,
   resolveTargetPetForBooking,
@@ -81,6 +85,58 @@ function enforceGovernorNoticesOnSlmReply(
   }
 
   return `${mandatoryPrefixBlocks.join('\n\n')}\n\n---\n\n${slmReply}`;
+}
+
+async function persistTurnLogAndFlags(params: {
+  db: Awaited<ReturnType<typeof getDb>>;
+  sessionId: string;
+  userId: number;
+  petId: number | null;
+  clinicId?: number | null;
+  userPrompt: string;
+  aiResponse: string;
+  history: AssistantHistoryItem[];
+  extraction: ReturnType<typeof extractClinicalSignals>;
+  snapshot: PatientClinicalSnapshot | null;
+  decision: GovernorDecision;
+  llmAvailable: boolean;
+  latencyMs: number;
+}): Promise<void> {
+  const logId = await recordAssistantDecisionLog(
+    {
+      sessionId: params.sessionId,
+      userId: params.userId,
+      petId: params.petId,
+      userPrompt: params.userPrompt,
+      aiResponse: params.aiResponse,
+      extraction: params.extraction,
+      snapshot: params.snapshot,
+      decision: params.decision,
+      llmAvailable: params.llmAvailable,
+      latencyMs: params.latencyMs,
+    },
+    params.db
+  );
+
+  const detectedFlags = await analyzeChatTurnWithOptionalLlm({
+    message: params.userPrompt,
+    history: params.history,
+    extraction: params.extraction,
+    decision: params.decision,
+    snapshot: params.snapshot,
+  });
+
+  await persistChatFlagsAndAlerts(
+    {
+      logId,
+      sessionId: params.sessionId,
+      ownerUserId: params.userId,
+      petId: params.petId,
+      clinicId: params.clinicId ?? null,
+      flags: detectedFlags,
+    },
+    params.db
+  );
 }
 
 export async function POST(request: Request) {
@@ -287,21 +343,21 @@ export async function POST(request: Request) {
         urgentDraft.state_version = updatedSession.stateVersion;
       }
 
-      await recordAssistantDecisionLog(
-        {
-          sessionId: updatedSession.sessionId,
-          userId: user.user_id,
-          petId: authorizedPetId,
-          userPrompt: message,
-          aiResponse: emergencyReply,
-          extraction,
-          snapshot: clinicalSnapshot,
-          decision,
-          llmAvailable: false,
-          latencyMs: Date.now() - startedAt,
-        },
-        db
-      );
+      await persistTurnLogAndFlags({
+        db,
+        sessionId: updatedSession.sessionId,
+        userId: user.user_id,
+        petId: authorizedPetId,
+        clinicId: urgentDraft?.clinic_id ?? null,
+        userPrompt: message,
+        aiResponse: emergencyReply,
+        history,
+        extraction,
+        snapshot: clinicalSnapshot,
+        decision,
+        llmAvailable: false,
+        latencyMs: Date.now() - startedAt,
+      });
 
       return NextResponse.json({
         urgent: true,
@@ -348,21 +404,21 @@ export async function POST(request: Request) {
         db
       );
 
-      await recordAssistantDecisionLog(
-        {
-          sessionId: updatedSession.sessionId,
-          userId: user.user_id,
-          petId: null,
-          userPrompt: message,
-          aiResponse: disambiguationReply,
-          extraction,
-          snapshot: null,
-          decision,
-          llmAvailable: false,
-          latencyMs: Date.now() - startedAt,
-        },
-        db
-      );
+      await persistTurnLogAndFlags({
+        db,
+        sessionId: updatedSession.sessionId,
+        userId: user.user_id,
+        petId: null,
+        clinicId: null,
+        userPrompt: message,
+        aiResponse: disambiguationReply,
+        history,
+        extraction,
+        snapshot: null,
+        decision,
+        llmAvailable: false,
+        latencyMs: Date.now() - startedAt,
+      });
 
       return NextResponse.json({
         urgent: decision.clinicalUrgency === 'URGENT_SAMEDAY',
@@ -465,21 +521,21 @@ export async function POST(request: Request) {
             `Note: Your fine-tuned language model (MinamiYuki1/petta-qwen2.5-3b-lora) is currently offline (PETTA_AI_URL unset), ` +
             `so Petta's deterministic Clinical Safety Governor & Temporal EHR engine evaluated your request directly.`;
 
-      await recordAssistantDecisionLog(
-        {
-          sessionId: updatedSession.sessionId,
-          userId: user.user_id,
-          petId: authorizedPetId,
-          userPrompt: message,
-          aiResponse: offlineReply,
-          extraction,
-          snapshot: clinicalSnapshot,
-          decision,
-          llmAvailable: false,
-          latencyMs: Date.now() - startedAt,
-        },
-        db
-      );
+      await persistTurnLogAndFlags({
+        db,
+        sessionId: updatedSession.sessionId,
+        userId: user.user_id,
+        petId: authorizedPetId,
+        clinicId: bookingDraft?.clinic_id ?? null,
+        userPrompt: message,
+        aiResponse: offlineReply,
+        history,
+        extraction,
+        snapshot: clinicalSnapshot,
+        decision,
+        llmAvailable: false,
+        latencyMs: Date.now() - startedAt,
+      });
 
       return NextResponse.json({
         urgent: isUrgentSameDay,
@@ -526,21 +582,21 @@ export async function POST(request: Request) {
 
       const governedReply = enforceGovernorNoticesOnSlmReply(rawReply, decision);
 
-      await recordAssistantDecisionLog(
-        {
-          sessionId: updatedSession.sessionId,
-          userId: user.user_id,
-          petId: authorizedPetId,
-          userPrompt: message,
-          aiResponse: governedReply,
-          extraction,
-          snapshot: clinicalSnapshot,
-          decision,
-          llmAvailable: true,
-          latencyMs: Date.now() - startedAt,
-        },
-        db
-      );
+      await persistTurnLogAndFlags({
+        db,
+        sessionId: updatedSession.sessionId,
+        userId: user.user_id,
+        petId: authorizedPetId,
+        clinicId: bookingDraft?.clinic_id ?? null,
+        userPrompt: message,
+        aiResponse: governedReply,
+        history,
+        extraction,
+        snapshot: clinicalSnapshot,
+        decision,
+        llmAvailable: true,
+        latencyMs: Date.now() - startedAt,
+      });
 
       return NextResponse.json({
         urgent: isUrgentSameDay,
@@ -565,21 +621,21 @@ export async function POST(request: Request) {
         ? 'petta_safety_governor'
         : 'offline';
 
-      await recordAssistantDecisionLog(
-        {
-          sessionId: updatedSession.sessionId,
-          userId: user.user_id,
-          petId: authorizedPetId,
-          userPrompt: message,
-          aiResponse: fallbackReply,
-          extraction,
-          snapshot: clinicalSnapshot,
-          decision,
-          llmAvailable: false,
-          latencyMs: Date.now() - startedAt,
-        },
-        db
-      );
+      await persistTurnLogAndFlags({
+        db,
+        sessionId: updatedSession.sessionId,
+        userId: user.user_id,
+        petId: authorizedPetId,
+        clinicId: bookingDraft?.clinic_id ?? null,
+        userPrompt: message,
+        aiResponse: fallbackReply,
+        history,
+        extraction,
+        snapshot: clinicalSnapshot,
+        decision,
+        llmAvailable: false,
+        latencyMs: Date.now() - startedAt,
+      });
 
       return NextResponse.json({
         urgent: isUrgentSameDay,

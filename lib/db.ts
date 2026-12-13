@@ -59,6 +59,14 @@ const TABLE_PRIMARY_KEY_MAP: Record<string, string> = {
   notifications: 'notification_id',
   pet_identifiers: 'identifier_id',
   ai_chat_logs: 'log_id',
+  pet_weight_records: 'weight_record_id',
+  ai_chat_flags: 'flag_id',
+  ai_flag_reviews: 'review_id',
+  audit_logs: 'audit_id',
+  clinic_staff_assignments: 'assignment_id',
+  veterinarian_clinic_assignments: 'assignment_id',
+  notification_records: 'alert_id',
+  shared_chat_summaries: 'summary_id',
 };
 
 export function extractInsertId(

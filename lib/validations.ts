@@ -10,15 +10,61 @@ export const DAYS_OF_WEEK = [
   'Sunday',
 ] as const;
 
-export const registerSchema = z.object({
-  full_name: z.string().trim().min(2, 'Full name is required'),
-  email: z.string().trim().email('Valid email address is required'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
-  phone_number: z.string().trim().optional(),
-  role: z.enum(['owner', 'vet', 'staff']).default('owner'),
-  clinic_id: z.coerce.number().int().positive().optional().nullable(),
-  license_number: z.string().trim().optional(),
-});
+export const PHONE_REGEX = /^[+\d][\d\s\-()]{6,20}$/;
+
+const optionalPhoneSchema = z
+  .union([z.string().trim(), z.null(), z.undefined()])
+  .transform((v) => (!v || v === '' ? undefined : v))
+  .refine((v) => v === undefined || PHONE_REGEX.test(v), {
+    message: 'Enter a valid phone number (7-21 digits, spaces, +, -, or parentheses)',
+  });
+
+const optionalEmailSchema = z
+  .union([z.string().trim(), z.null(), z.undefined()])
+  .transform((v) => (!v || v === '' ? undefined : v))
+  .refine((v) => v === undefined || z.string().email().safeParse(v).success, {
+    message: 'Enter a valid email address',
+  });
+
+function isNotFutureDate(dateStr: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const parsed = Date.parse(`${dateStr}T00:00:00Z`);
+  if (Number.isNaN(parsed)) return false;
+  const todayUtc = new Date();
+  const todayMidnight = Date.UTC(
+    todayUtc.getUTCFullYear(),
+    todayUtc.getUTCMonth(),
+    todayUtc.getUTCDate()
+  );
+  return parsed <= todayMidnight;
+}
+
+export const registerSchema = z
+  .object({
+    full_name: z.string().trim().min(2, 'Full name is required (at least 2 characters)'),
+    email: z.string().trim().email('Valid email address is required'),
+    password: z.string().min(6, 'Password must be at least 6 characters'),
+    phone_number: optionalPhoneSchema,
+    role: z.enum(['owner', 'vet', 'staff']).default('owner'),
+    clinic_id: z.coerce.number().int().positive().optional().nullable(),
+    license_number: z.string().trim().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if ((data.role === 'vet' || data.role === 'staff') && !data.clinic_id) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Assigned clinic is required for clinic staff and veterinarians',
+        path: ['clinic_id'],
+      });
+    }
+    if (data.role === 'vet' && !data.license_number) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'PRC / Veterinary license number is required for veterinarians',
+        path: ['license_number'],
+      });
+    }
+  });
 
 export const loginSchema = z.object({
   email: z.string().trim().email('Valid email address is required'),
@@ -26,16 +72,37 @@ export const loginSchema = z.object({
 });
 
 export const petSchema = z.object({
-  name: z.string().trim().min(1, 'Pet name is required'),
+  name: z.string().trim().min(1, 'Pet name is required').max(80, 'Pet name is too long'),
   species: z.string().trim().min(1, 'Species is required'),
-  breed: z.string().trim().min(1, 'Breed is required'),
+  breed: z.string().trim().min(1, 'Breed is required').max(80, 'Breed is too long'),
   sex: z.enum(['Male', 'Female', 'Unknown']).default('Unknown'),
-  date_of_birth: z.string().min(1, 'Date of birth is required'),
-  current_weight_kg: z.union([z.coerce.number().positive(), z.literal(''), z.null(), z.undefined()])
+  date_of_birth: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date of birth (YYYY-MM-DD) is required')
+    .refine(isNotFutureDate, 'Date of birth cannot be in the future'),
+  current_weight_kg: z
+    .union([z.coerce.number(), z.literal(''), z.null(), z.undefined()])
     .transform((v) => (v === '' || v === null || v === undefined ? undefined : Number(v)))
+    .refine((v) => v === undefined || (Number.isFinite(v) && v > 0 && v <= 500), {
+      message: 'Weight must be between 0.01 and 500 kg',
+    })
     .optional(),
-  allergies: z.string().trim().optional(),
-  microchip_id: z.string().trim().optional(),
+  allergies: z.string().trim().max(300).optional(),
+  microchip_id: z.string().trim().max(64).optional(),
+});
+
+export const weightRecordCreateSchema = z.object({
+  weight_kg: z.coerce
+    .number({ invalid_type_error: 'Weight in kg must be a valid number' })
+    .positive('Weight must be greater than 0 kg')
+    .max(500, 'Weight cannot exceed 500 kg'),
+  measured_at: z
+    .string()
+    .trim()
+    .min(10, 'Measurement date & time is required')
+    .refine((v) => !Number.isNaN(Date.parse(v)), 'Enter a valid measurement date and time'),
+  clinic_id: z.coerce.number().int().positive().optional().nullable(),
+  notes: z.string().trim().max(400, 'Notes must be at most 400 characters').optional(),
 });
 
 export const healthRecordSchema = z
@@ -43,12 +110,22 @@ export const healthRecordSchema = z
     pet_id: z.coerce.number().int().positive('Pet is required'),
     appt_id: z.coerce.number().int().positive().optional().nullable(),
     record_type: z.enum(['vaccine', 'deworming', 'note']),
-    date_administered: z.string().min(1, 'Date administered is required'),
-    weight_kg: z.union([z.coerce.number().positive(), z.literal(''), z.null(), z.undefined()])
+    date_administered: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date administered (YYYY-MM-DD) is required'),
+    weight_kg: z
+      .union([z.coerce.number(), z.literal(''), z.null(), z.undefined()])
       .transform((v) => (v === '' || v === null || v === undefined ? undefined : Number(v)))
+      .refine((v) => v === undefined || (Number.isFinite(v) && v > 0 && v <= 500), {
+        message: 'Weight must be between 0.01 and 500 kg',
+      })
       .optional(),
-    temperature_c: z.union([z.coerce.number().min(30).max(45), z.literal(''), z.null(), z.undefined()])
+    temperature_c: z
+      .union([z.coerce.number(), z.literal(''), z.null(), z.undefined()])
       .transform((v) => (v === '' || v === null || v === undefined ? undefined : Number(v)))
+      .refine((v) => v === undefined || (Number.isFinite(v) && v >= 30 && v <= 45), {
+        message: 'Temperature must be between 30°C and 45°C',
+      })
       .optional(),
     clinical_findings: z.string().trim().optional(),
     diagnosis: z.string().trim().optional(),
@@ -58,7 +135,13 @@ export const healthRecordSchema = z
     manufacturer: z.string().trim().optional(),
     batch_lot_number: z.string().trim().optional(),
     dosage_info: z.string().trim().optional(),
-    next_due_date: z.string().trim().optional(),
+    next_due_date: z
+      .union([z.string().trim(), z.literal(''), z.null(), z.undefined()])
+      .transform((v) => (!v || v === '' ? undefined : v))
+      .refine((v) => v === undefined || /^\d{4}-\d{2}-\d{2}$/.test(v), {
+        message: 'Next due date must be YYYY-MM-DD',
+      })
+      .optional(),
     complete_appointment: z.boolean().optional(),
   })
   .superRefine((data, ctx) => {
@@ -90,10 +173,15 @@ export const healthRecordSchema = z
 export const appointmentBookingSchema = z.object({
   pet_id: z.coerce.number().int().positive('Please select a pet'),
   clinic_id: z.coerce.number().int().positive('Please select a clinic'),
+  attending_vet_id: z.coerce.number().int().positive().optional().nullable(),
   service_type: z.string().trim().min(1, 'Please select a service'),
-  schedule_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Valid date (YYYY-MM-DD) is required'),
-  time_slot: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Valid time slot (HH:MM) is required'),
-  chief_complaint: z.string().trim().optional(),
+  schedule_date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Valid date (YYYY-MM-DD) is required'),
+  time_slot: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Valid time slot (HH:MM) is required'),
+  chief_complaint: z.string().trim().max(1000).optional(),
   idempotency_key: z
     .string()
     .trim()
@@ -118,6 +206,10 @@ export const appointmentStatusSchema = z.object({
   ]),
 });
 
+export const appointmentVetAssignSchema = z.object({
+  attending_vet_id: z.coerce.number().int().positive().nullable(),
+});
+
 export const scheduleDaySchema = z.object({
   day_of_week: z.enum(DAYS_OF_WEEK),
   is_open: z.boolean(),
@@ -137,30 +229,116 @@ export const clinicConfigUpdateSchema = z.object({
 
 export const clinicCreateSchema = z.object({
   clinic_name: z.string().trim().min(2, 'Clinic name is required'),
-  location: z.string().trim().min(2, 'Location/city is required'),
+  location: z.string().trim().min(2, 'City / municipality is required'),
   address_detail: z.string().trim().optional(),
-  contact_info: z.string().trim().min(5, 'Contact number is required'),
+  contact_info: z
+    .string()
+    .trim()
+    .regex(PHONE_REGEX, 'Valid contact phone number is required'),
+  email: optionalEmailSchema,
+  operating_hours: z.string().trim().max(160).optional(),
   services_offered: z.string().trim().min(3, 'Services offered are required'),
   verified: z.boolean().optional(),
+  is_active: z.boolean().optional(),
 });
 
-export const adminCreatePersonnelSchema = z.object({
-  full_name: z.string().trim().min(2, 'Full name is required'),
-  email: z.string().trim().email('Valid email address is required'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
-  phone_number: z.string().trim().optional(),
-  role: z.enum(['vet', 'staff']),
-  clinic_id: z.coerce.number().int().positive('Target clinic is required'),
-  license_number: z.string().trim().optional(),
-  specialization: z.string().trim().optional(),
+export const clinicUpdateSchema = z.object({
+  clinic_name: z.string().trim().min(2, 'Clinic name is required').optional(),
+  location: z.string().trim().min(2, 'City / municipality is required').optional(),
+  address_detail: z.string().trim().optional().nullable(),
+  contact_info: z
+    .string()
+    .trim()
+    .regex(PHONE_REGEX, 'Valid contact phone number is required')
+    .optional(),
+  email: optionalEmailSchema.nullable(),
+  operating_hours: z.string().trim().max(160).optional().nullable(),
+  services_offered: z.string().trim().min(3, 'Services offered are required').optional(),
+  verified: z.boolean().optional(),
+  is_active: z.boolean().optional(),
+});
+
+export const adminCreatePersonnelSchema = z
+  .object({
+    full_name: z.string().trim().min(2, 'Full name is required'),
+    email: z.string().trim().email('Valid email address is required'),
+    password: z.string().min(6, 'Password must be at least 6 characters'),
+    phone_number: z
+      .string()
+      .trim()
+      .regex(PHONE_REGEX, 'Valid phone number is required'),
+    role: z.enum(['vet', 'staff']),
+    clinic_id: z.coerce.number().int().positive('Target clinic is required'),
+    license_number: z.string().trim().optional(),
+    specialization: z.string().trim().optional(),
+    staff_permissions: z.string().trim().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.role === 'vet' && !data.license_number) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Veterinary license number is required for veterinarians',
+        path: ['license_number'],
+      });
+    }
+  });
+
+export const adminUpdatePersonnelSchema = z.object({
+  full_name: z.string().trim().min(2, 'Full name is required').optional(),
+  email: z.string().trim().email('Valid email address is required').optional(),
+  phone_number: optionalPhoneSchema.nullable(),
+  role: z.enum(['vet', 'staff']).optional(),
+  license_number: z.string().trim().optional().nullable(),
+  specialization: z.string().trim().optional().nullable(),
+  staff_permissions: z.string().trim().optional().nullable(),
+  is_active: z.boolean().optional(),
 });
 
 export const adminAssignPersonnelSchema = z.object({
   clinic_id: z.coerce.number().int().positive().nullable(),
+  is_primary: z.boolean().optional(),
+  role_title: z.string().trim().max(100).optional(),
+  permissions_json: z.string().trim().optional(),
+  notes: z.string().trim().max(300).optional(),
 });
+
+export const aiFlagReviewSchema = z
+  .object({
+    decision_status: z.enum(['confirmed', 'dismissed', 'resolved']),
+    review_notes: z.string().trim().max(1000).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (
+      (data.decision_status === 'dismissed' || data.decision_status === 'resolved') &&
+      (!data.review_notes || data.review_notes.trim().length < 3)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Please provide brief review notes (at least 3 characters)',
+        path: ['review_notes'],
+      });
+    }
+  });
+
+export const alertActionSchema = z.object({
+  action: z.enum(['acknowledge', 'resolve']),
+});
+
+export function extractZodFieldErrors(error: z.ZodError): Record<string, string> {
+  const fieldErrors: Record<string, string> = {};
+  for (const issue of error.issues) {
+    const key = issue.path.join('.') || '_form';
+    if (!fieldErrors[key]) {
+      fieldErrors[key] = issue.message;
+    }
+  }
+  return fieldErrors;
+}
 
 export type PetFormValues = z.input<typeof petSchema>;
 export type HealthRecordFormValues = z.input<typeof healthRecordSchema>;
 export type AppointmentBookingFormValues = z.input<typeof appointmentBookingSchema>;
 export type ClinicConfigFormValues = z.input<typeof clinicConfigUpdateSchema>;
 export type ClinicCreateFormValues = z.input<typeof clinicCreateSchema>;
+export type WeightRecordCreateValues = z.input<typeof weightRecordCreateSchema>;
+export type AiFlagReviewValues = z.input<typeof aiFlagReviewSchema>;

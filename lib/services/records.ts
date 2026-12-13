@@ -1,4 +1,6 @@
 import { getDb } from '@/lib/db';
+import { recordAuditLog } from '@/lib/services/audit-log';
+import { insertWeightRecordInTx } from '@/lib/services/weight-records';
 import type { HealthRecord, User } from '@/types';
 import type { z } from 'zod';
 import type { healthRecordSchema } from '@/lib/validations';
@@ -72,7 +74,7 @@ export async function insertImmutableHealthRecord(
       const lotNumber =
         data.batch_lot_number || `LOT-${data.date_administered.replace(/-/g, '')}`;
 
-      await tx.run(
+      const vaxRes = await tx.run(
         `INSERT INTO vaccination_ledger (
           record_id, pet_id, vaccine_name, manufacturer, batch_lot_number,
           dosage_info, date_administered, next_due_date
@@ -88,6 +90,21 @@ export async function insertImmutableHealthRecord(
           data.next_due_date || null,
         ]
       );
+
+      await recordAuditLog(tx, {
+        recordType: 'vaccination_record',
+        recordId: vaxRes.lastInsertRowid,
+        action: 'vaccination_recorded',
+        newValue: {
+          record_id: recordId,
+          vaccine_name: productName,
+          batch_lot_number: lotNumber,
+          next_due_date: data.next_due_date || null,
+        },
+        actor: vet,
+        clinicId,
+        petId: data.pet_id,
+      });
 
       if (data.next_due_date) {
         const isDeworming = data.record_type === 'deworming';
@@ -107,11 +124,37 @@ export async function insertImmutableHealthRecord(
       }
     }
 
+    await recordAuditLog(tx, {
+      recordType: 'medical_record',
+      recordId,
+      action: 'medical_record_created',
+      newValue: {
+        record_type: data.record_type,
+        date_administered: data.date_administered,
+        diagnosis: data.diagnosis || null,
+        weight_kg: data.weight_kg ?? null,
+      },
+      actor: vet,
+      clinicId,
+      petId: data.pet_id,
+    });
+
     if (typeof data.weight_kg === 'number' && data.weight_kg > 0) {
-      await tx.run(`UPDATE pets SET current_weight_kg = ? WHERE pet_id = ?`, [
-        data.weight_kg,
-        data.pet_id,
-      ]);
+      const measuredAt = /^\d{4}-\d{2}-\d{2}$/.test(data.date_administered)
+        ? `${data.date_administered}T${new Date().toISOString().slice(11)}`
+        : new Date().toISOString();
+
+      await insertWeightRecordInTx(tx, {
+        petId: data.pet_id,
+        clinicId,
+        recordedBy: vet,
+        medicalRecordId: recordId,
+        weightKg: data.weight_kg,
+        measuredAt,
+        notes: data.notes
+          ? `Recorded during ${data.record_type}: ${data.notes}`
+          : `Recorded during ${data.record_type} consultation`,
+      });
     }
 
     if (data.appt_id && data.complete_appointment) {

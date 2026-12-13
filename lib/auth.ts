@@ -60,10 +60,11 @@ export async function getSessionUser(request?: Request): Promise<User | null> {
 
   if (!token) return null;
 
-  const row = await db.get<User & { expires_at: string }>(
+  const row = await db.get<User & { expires_at: string; is_active: number | null }>(
     `SELECT
        u.user_id, u.full_name, u.email, u.phone_number, u.role,
-       u.clinic_id, c.clinic_name, u.license_number, u.specialization, u.created_at,
+       u.clinic_id, c.clinic_name, u.license_number, u.specialization,
+       u.is_active, u.staff_permissions, u.created_at,
        s.expires_at
      FROM sessions s
      JOIN users u ON u.user_id = s.user_id
@@ -73,6 +74,11 @@ export async function getSessionUser(request?: Request): Promise<User | null> {
   );
 
   if (!row) return null;
+
+  if (row.is_active === 0) {
+    await db.run(`DELETE FROM sessions WHERE session_id = ?`, [token]);
+    return null;
+  }
 
   if (new Date(row.expires_at).getTime() < Date.now()) {
     await db.run(`DELETE FROM sessions WHERE session_id = ?`, [token]);
@@ -89,6 +95,8 @@ export async function getSessionUser(request?: Request): Promise<User | null> {
     clinic_name: row.clinic_name,
     license_number: row.license_number,
     specialization: row.specialization,
+    is_active: row.is_active !== 0,
+    staff_permissions: row.staff_permissions,
     created_at: row.created_at,
   };
 }
