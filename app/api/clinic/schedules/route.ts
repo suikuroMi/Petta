@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { forbiddenResponse, getSessionUser, hasRole, unauthorizedResponse } from '@/lib/auth';
+import { userCanAccessClinic } from '@/lib/services/clinic-access';
 import { clinicConfigUpdateSchema, DAYS_OF_WEEK } from '@/lib/validations';
 
 function resolveClinicId(userClinicId: number | null | undefined, requested?: string | null): number {
@@ -20,6 +21,11 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const clinicId = resolveClinicId(user.clinic_id, searchParams.get('clinic_id'));
   const db = await getDb();
+
+  const canAccess = await userCanAccessClinic(db, user, clinicId);
+  if (!canAccess) {
+    return forbiddenResponse('You can only view schedule configuration for your assigned clinic(s)');
+  }
 
   const clinic = await db.get<Record<string, unknown>>(
     `SELECT clinic_id, clinic_name, slot_duration_minutes, concurrent_vets, default_max_per_slot
@@ -83,6 +89,11 @@ export async function PUT(request: Request) {
 
     const clinicId = resolveClinicId(user.clinic_id, body.clinic_id ? String(body.clinic_id) : null);
     const db = await getDb();
+
+    const canAccess = await userCanAccessClinic(db, user, clinicId);
+    if (!canAccess) {
+      return forbiddenResponse('You can only update schedule configuration for your assigned clinic(s)');
+    }
 
     await db.transaction(async (tx) => {
       await tx.run(

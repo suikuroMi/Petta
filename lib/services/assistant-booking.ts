@@ -596,11 +596,6 @@ export function matchExplicitClinicFromText(text: string, clinics: Clinic[]): Cl
   return bestScore > 0 ? bestClinic : null;
 }
 
-function matchClinicFromText(text: string, clinics: Clinic[]): Clinic | null {
-  if (clinics.length === 0) return null;
-  return matchExplicitClinicFromText(text, clinics) ?? clinics[0];
-}
-
 export function matchServiceFromTextWithFlag(
   text: string,
   clinic: Clinic,
@@ -664,10 +659,6 @@ export function matchServiceFromTextWithFlag(
     return { serviceType: generalMatch, serviceMatched: true };
   }
   return { serviceType: services[0], serviceMatched: false };
-}
-
-function matchServiceFromText(text: string, clinic: Clinic, symptomsDetected: boolean): string {
-  return matchServiceFromTextWithFlag(text, clinic, symptomsDetected).serviceType;
 }
 
 export function buildProvenanceIntakeSummary(snapshot: PatientClinicalSnapshot | null): string | null {

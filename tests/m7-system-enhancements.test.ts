@@ -13,13 +13,15 @@ import { PATCH as aiFlagReviewPatch } from '@/app/api/ai-flags/[id]/review/route
 import { GET as alertsGet } from '@/app/api/alerts/route';
 import { PATCH as alertPatch } from '@/app/api/alerts/[id]/route';
 import { PATCH as appointVetAssignPatch } from '@/app/api/appointments/[id]/assign-vet/route';
+import { PATCH as appointmentReschedulePatch } from '@/app/api/appointments/[id]/reschedule/route';
 import { POST as assistantPost } from '@/app/api/assistant/route';
 import { GET as assistantSessionGet, DELETE as assistantSessionDelete } from '@/app/api/assistant/sessions/[id]/route';
 import { GET as auditLogsGet } from '@/app/api/audit-logs/route';
 import { POST as loginPost } from '@/app/api/auth/login/route';
+import { GET as clinicSchedulesGet, PUT as clinicSchedulesPut } from '@/app/api/clinic/schedules/route';
 import { GET as clinicVetsGet } from '@/app/api/clinics/[id]/vets/route';
 import { GET as petsGet, POST as petsPost } from '@/app/api/pets/route';
-import { GET as petDetailGet } from '@/app/api/pets/[id]/route';
+import { GET as petDetailGet, PATCH as petDetailPatch } from '@/app/api/pets/[id]/route';
 import { GET as petWeightsGet, POST as petWeightsPost } from '@/app/api/pets/[id]/weights/route';
 import { POST as recordsPost } from '@/app/api/records/route';
 import { createSession } from '@/lib/auth';
@@ -1058,9 +1060,280 @@ describe('Milestone 7: Complete Petta System Enhancements (SQLite + PostgreSQL/P
         const pgAudit = await listAuditLogs(admin, {}, pgDb);
         assert.ok(pgAudit.some((l) => l.record_type === 'weight_record'));
         assert.ok(pgAudit.some((l) => l.record_type === 'ai_flag'));
+
+        // F2 regression on PGlite: same-day date_from / date_to returns rows cleanly
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const pgSameDayAudit = await listAuditLogs(
+          admin,
+          { date_from: todayIso, date_to: todayIso },
+          pgDb
+        );
+        assert.ok(
+          pgSameDayAudit.length >= 1,
+          'Expected PGlite audit_logs same-day filter to return records'
+        );
       } finally {
         await pg.close();
       }
+    });
+  });
+
+  describe('7. Round 1 Security, Privacy & Integrity Regressions', () => {
+    it('enforces cross-clinic schedules 403, strict alert/flag clinic scoping, extended PII erasure, same-day audit filters, inactive-clinic reschedule guard, null-clearing updates, and clinical weight preservation', async () => {
+      const db = await getDb();
+
+      // F1: Cross-clinic GET & PUT /api/clinic/schedules blocked for vet assigned only to Clinic 1
+      const ownSchedRes = await clinicSchedulesGet(
+        authReq('http://localhost/api/clinic/schedules?clinic_id=1', vetRenzToken)
+      );
+      assert.equal(ownSchedRes.status, 200);
+
+      const crossSchedGet = await clinicSchedulesGet(
+        authReq('http://localhost/api/clinic/schedules?clinic_id=2', vetRenzToken)
+      );
+      assert.equal(crossSchedGet.status, 403);
+
+      const crossSchedPut = await clinicSchedulesPut(
+        authReq('http://localhost/api/clinic/schedules', vetRenzToken, {
+          method: 'PUT',
+          body: JSON.stringify({
+            clinic_id: 2,
+            slot_duration_minutes: 30,
+            concurrent_vets: 1,
+            default_max_per_slot: 2,
+            schedules: [
+              {
+                day_of_week: 'Monday',
+                is_open: true,
+                open_time: '09:00',
+                close_time: '17:00',
+                max_slots_per_hour: 2,
+              },
+            ],
+          }),
+        })
+      );
+      assert.equal(crossSchedPut.status, 403);
+
+      // F2: Same-day SQLite audit_logs date_from / date_to filter
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const todayAuditRes = await auditLogsGet(
+        authReq(
+          `http://localhost/api/audit-logs?date_from=${todayIso}&date_to=${todayIso}&limit=50`,
+          adminToken
+        )
+      );
+      assert.equal(todayAuditRes.status, 200);
+      const todayAuditRows = (await todayAuditRes.json()) as AuditLogEntry[];
+      assert.ok(todayAuditRows.length >= 1, 'Same-day SQLite audit_logs filter must match today rows');
+
+      // F3: Clinic 1 vet must NOT see Clinic 3 alert or AI flag even when attached to Maria's pet
+      await createAlertNotification(db, {
+        dedupeKey: 'r1-clinic3-isolation-alert',
+        clinicId: 3,
+        petId: mariaPet.pet_id,
+        category: 'pending_appointment',
+        severity: 'high',
+        title: 'Clinic 3 Scoped Alert',
+        message: 'Should only appear for Clinic 3 personnel',
+      });
+      const clinic3UrgentPrompt = 'Clinic 3 urgent check — high fever and vomiting';
+      const r1Extraction = extractClinicalSignals(clinic3UrgentPrompt);
+      const r1Decision = evaluateClinicalSafetyGovernor({
+        message: clinic3UrgentPrompt,
+        extraction: r1Extraction,
+        snapshot: null,
+      });
+      const r1LogId = await recordAssistantDecisionLog(
+        {
+          userId: ownerMaria.user_id,
+          petId: mariaPet.pet_id,
+          userPrompt: clinic3UrgentPrompt,
+          aiResponse: 'See Clinic 3',
+          extraction: r1Extraction,
+          snapshot: null,
+          decision: r1Decision,
+          llmAvailable: false,
+          latencyMs: 5,
+        },
+        db
+      );
+      const r1Candidates = analyzeChatTurnForFlags({
+        message: clinic3UrgentPrompt,
+        extraction: r1Extraction,
+        decision: r1Decision,
+        snapshot: null,
+      });
+      const persistedClinic3Flags = await persistChatFlagsAndAlerts(
+        {
+          logId: r1LogId,
+          sessionId: null,
+          ownerUserId: ownerMaria.user_id,
+          petId: mariaPet.pet_id,
+          clinicId: 3,
+          flags: r1Candidates,
+        },
+        db
+      );
+      if (persistedClinic3Flags[0]) {
+        await db.run(`UPDATE ai_chat_flags SET clinic_id = 3 WHERE flag_id = ?`, [
+          persistedClinic3Flags[0].flag_id,
+        ]);
+      }
+
+      const vetAlertsRes = await alertsGet(
+        authReq('http://localhost/api/alerts?status=all', vetRenzToken)
+      );
+      assert.equal(vetAlertsRes.status, 200);
+      const vetAlerts = (await vetAlertsRes.json()) as AlertNotification[];
+      assert.equal(
+        vetAlerts.some((a) => a.dedupe_key === 'r1-clinic3-isolation-alert'),
+        false,
+        'Clinic 1 vet must not receive Clinic 3 alerts'
+      );
+
+      const vetFlagsRes = await aiFlagsGet(
+        authReq('http://localhost/api/ai-flags', vetRenzToken)
+      );
+      assert.equal(vetFlagsRes.status, 200);
+      const vetFlags = ((await vetFlagsRes.json()) as { flags: AiChatFlag[] }).flags;
+      assert.equal(
+        vetFlags.some((f) => f.clinic_id === 3),
+        false,
+        'Clinic 1 vet must not receive Clinic 3 AI flags'
+      );
+
+      // F4: Extended PII masking + ai_chat_flags.redacted_snippet erasure on session delete
+      const sensitiveInput =
+        'My passport number is P9876543, bank account 1234567890, TIN 123-456-789, call +1 415 555 0199';
+      const maskedSensitive = maskSensitiveContent(sensitiveInput);
+      assert.equal(maskedSensitive.includes('P9876543'), false, 'Passport number must be masked');
+      assert.equal(maskedSensitive.includes('1234567890'), false, 'Bank account must be masked');
+      assert.equal(maskedSensitive.includes('123-456-789'), false, 'TIN must be masked');
+      assert.equal(maskedSensitive.includes('415 555 0199'), false, 'US phone number must be masked');
+
+      const privacyTurnRes = await assistantPost(
+        authReq('http://localhost/api/assistant', ownerMariaToken, {
+          method: 'POST',
+          body: JSON.stringify({
+            pet_id: mariaPet.pet_id,
+            message: sensitiveInput,
+            history: [],
+          }),
+        })
+      );
+      assert.equal(privacyTurnRes.status, 200);
+      const privacyData = (await privacyTurnRes.json()) as { session: { sessionId: string } };
+      const piiSessionId = privacyData.session.sessionId;
+
+      const flagBeforeDelete = await db.get<{ redacted_snippet: string | null }>(
+        `SELECT redacted_snippet FROM ai_chat_flags WHERE session_id = ? AND category = 'privacy_risk' LIMIT 1`,
+        [piiSessionId]
+      );
+      assert.ok(flagBeforeDelete?.redacted_snippet);
+      assert.equal(flagBeforeDelete.redacted_snippet.includes('P9876543'), false);
+
+      const delSessionRes = await assistantSessionDelete(
+        authReq(`http://localhost/api/assistant/sessions/${piiSessionId}`, ownerMariaToken, {
+          method: 'DELETE',
+        }),
+        { params: Promise.resolve({ id: piiSessionId }) }
+      );
+      assert.equal(delSessionRes.status, 200);
+
+      const flagAfterDelete = await db.get<{ redacted_snippet: string | null }>(
+        `SELECT redacted_snippet FROM ai_chat_flags WHERE session_id = ? AND category = 'privacy_risk' LIMIT 1`,
+        [piiSessionId]
+      );
+      assert.equal(flagAfterDelete?.redacted_snippet, '[ERASED BY OWNER]');
+
+      // F8: Clearing optional clinic email & personnel phone with empty string sets DB column to NULL
+      const tempClinicRes = await adminClinicsPost(
+        authReq('http://localhost/api/admin/clinics', adminToken, {
+          method: 'POST',
+          body: JSON.stringify({
+            clinic_name: 'Clearable Field Vet',
+            location: 'Pasig City',
+            contact_info: '+63 917 300 4455',
+            email: 'temp@clearable.local',
+            services_offered: 'Checkups',
+          }),
+        })
+      );
+      assert.equal(tempClinicRes.status, 201);
+      const tempClinic = (await tempClinicRes.json()) as Clinic;
+
+      const clearEmailRes = await adminClinicDetailPatch(
+        authReq(`http://localhost/api/admin/clinics/${tempClinic.clinic_id}`, adminToken, {
+          method: 'PATCH',
+          body: JSON.stringify({ email: '' }),
+        }),
+        { params: Promise.resolve({ id: String(tempClinic.clinic_id) }) }
+      );
+      assert.equal(clearEmailRes.status, 200);
+      const clearedClinic = (await clearEmailRes.json()) as Clinic;
+      assert.equal(clearedClinic.email, null);
+
+      const clearPhoneRes = await adminUserPatch(
+        authReq(`http://localhost/api/admin/users/${staffMarco.user_id}`, adminToken, {
+          method: 'PATCH',
+          body: JSON.stringify({ phone_number: '' }),
+        }),
+        { params: Promise.resolve({ id: String(staffMarco.user_id) }) }
+      );
+      assert.equal(clearPhoneRes.status, 200);
+      const clearedStaff = (await clearPhoneRes.json()) as User;
+      assert.equal(clearedStaff.phone_number, null);
+
+      // F7: Rescheduling at deactivated clinic must return 400
+      const apptAtTemp = await db.run(
+        `INSERT INTO appointments (pet_id, owner_id, clinic_id, service_type, date_time, schedule_date, time_slot, status)
+         VALUES (?, ?, ?, 'General Clinical Checkup', '2027-05-10 09:00:00', '2027-05-10', '09:00', 'Pending')`,
+        [mariaPet.pet_id, ownerMaria.user_id, tempClinic.clinic_id]
+      );
+      await adminClinicDetailPatch(
+        authReq(`http://localhost/api/admin/clinics/${tempClinic.clinic_id}`, adminToken, {
+          method: 'PATCH',
+          body: JSON.stringify({ is_active: false }),
+        }),
+        { params: Promise.resolve({ id: String(tempClinic.clinic_id) }) }
+      );
+      const inactiveReschedRes = await appointmentReschedulePatch(
+        authReq(
+          `http://localhost/api/appointments/${apptAtTemp.lastInsertRowid}/reschedule`,
+          ownerMariaToken,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ schedule_date: '2027-05-11', time_slot: '10:00' }),
+          }
+        ),
+        { params: Promise.resolve({ id: String(apptAtTemp.lastInsertRowid) }) }
+      );
+      assert.equal(inactiveReschedRes.status, 400);
+
+      // F12: Owner PATCH /api/pets/[id] preserves existing clinical weight when weight records exist
+      const beforePet = await db.get<Pet>(`SELECT * FROM pets WHERE pet_id = ?`, [mariaPet.pet_id]);
+      const petEditRes = await petDetailPatch(
+        authReq(`http://localhost/api/pets/${mariaPet.pet_id}`, ownerMariaToken, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            name: beforePet!.name,
+            species: beforePet!.species,
+            breed: beforePet!.breed,
+            sex: beforePet!.sex,
+            date_of_birth: beforePet!.date_of_birth,
+            current_weight_kg: 99.9,
+          }),
+        }),
+        { params: Promise.resolve({ id: String(mariaPet.pet_id) }) }
+      );
+      assert.equal(petEditRes.status, 200);
+      const afterPet = (await petEditRes.json()) as Pet;
+      assert.equal(
+        afterPet.current_weight_kg,
+        beforePet!.current_weight_kg,
+        'pets.current_weight_kg must remain synced with clinical pet_weight_records'
+      );
     });
   });
 });

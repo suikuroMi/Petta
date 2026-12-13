@@ -39,3 +39,23 @@ ts	id	event	commit	hash	note	result
 2026-12-13T10:34:14Z	petta-alerts-and-audit	run	beec737	c058809b3d7f0fd4	exit 0, 0.6 s	holds
 2026-12-13T10:34:14Z	petta-weights-and-validations	run	beec737	6cb3e4f8d1c38caa	exit 0, 0.6 s	holds
 2026-12-13T10:34:15Z	petta-clinic-governance-and-parity	run	beec737	37b71e332ec3976b	exit 0, 5.5 s	holds
+2026-12-13T13:59:20Z	petta-ai-moderation	run	96bf30e	8b66d4e80d4c7744	exit 0, 0.6 s	holds
+2026-12-13T13:59:21Z	petta-alerts-and-audit	run	96bf30e	856ec868233c8320	exit 0, 0.7 s	holds
+2026-12-13T13:59:21Z	petta-weights-and-validations	run	96bf30e	dc33db1b14bd7f71	exit 0, 0.6 s	holds
+2026-12-13T13:59:22Z	petta-clinic-governance-and-parity	run	96bf30e	14f9088f43547bf2	exit 1, 5.1 s	broken
+2026-12-13T13:59:38Z	petta-ai-moderation	run	96bf30e	8b66d4e80d4c7744	exit 0, 0.6 s	holds
+2026-12-13T13:59:39Z	petta-alerts-and-audit	run	96bf30e	856ec868233c8320	exit 0, 0.6 s	holds
+2026-12-13T13:59:39Z	petta-weights-and-validations	run	96bf30e	dc33db1b14bd7f71	exit 0, 0.6 s	holds
+2026-12-13T13:59:40Z	petta-clinic-governance-and-parity	run	96bf30e	14f9088f43547bf2	exit 0, 4.7 s	holds
+2026-12-13T14:00:56Z	petta-ai-moderation	sync	96bf30e	8b66d4e80d4c7744	Synced after Round 1 privacy & erasure fixes	holds
+2026-12-13T14:00:57Z	petta-alerts-and-audit	sync	96bf30e	856ec868233c8320	Synced after Round 1 clinic scoping & date filter fixes	holds
+2026-12-13T14:00:57Z	petta-weights-and-validations	sync	96bf30e	dc33db1b14bd7f71	Synced after Round 1 nullable schema & weight sync fixes	holds
+2026-12-13T14:00:58Z	petta-clinic-governance-and-parity	sync	96bf30e	14f9088f43547bf2	Synced after Round 1 capacity, reschedule & test updates	holds
+2026-12-13T14:02:04Z	petta-ai-moderation	run	96bf30e	626a1e0403b20183	exit 0, 0.6 s	holds
+2026-12-13T14:02:04Z	petta-alerts-and-audit	run	96bf30e	856ec868233c8320	exit 0, 0.6 s	holds
+2026-12-13T14:02:05Z	petta-weights-and-validations	run	96bf30e	2b6787caeb4bc0b9	exit 0, 0.6 s	holds
+2026-12-13T14:02:05Z	petta-clinic-governance-and-parity	run	96bf30e	3ff9ba3fecfe104a	exit 0, 5.2 s	holds
+2026-12-13T14:02:11Z	petta-ai-moderation	sync	96bf30e	626a1e0403b20183	Includes assistant-booking unused cleanup	holds
+2026-12-13T14:02:12Z	petta-weights-and-validations	sync	96bf30e	2b6787caeb4bc0b9	Includes pet-identifiers unused cleanup	holds
+2026-12-13T14:02:12Z	petta-clinic-governance-and-parity	sync	96bf30e	3ff9ba3fecfe104a	Includes cross-clinic /api/clinic/schedules 403 guard	holds
+2026-12-13T14:02:22Z	waived-app-clinic-schedule-page-tsx	waive	96bf30e		Presentational Next.js page layout covered by 100x shots visual matrix and 4-role browser E2E verification	waived

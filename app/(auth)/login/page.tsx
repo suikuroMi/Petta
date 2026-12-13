@@ -6,11 +6,12 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, getApiErrorMessage } from '@/lib/api';
 import { getHomeRouteForRole } from '@/lib/hooks/use-auth';
+import { extractZodFieldErrors, loginSchema } from '@/lib/validations';
 import type { User } from '@/types';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FieldError, FieldLabel, fieldErrorClass } from '@/components/ui/field-label';
 import { AlertCircle, ArrowLeft, PawPrint } from 'lucide-react';
 
 function LoginContent() {
@@ -21,6 +22,7 @@ function LoginContent() {
 
   const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const loginMutation = useMutation({
@@ -44,6 +46,12 @@ function LoginContent() {
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    setFieldErrors({});
+    const parsed = loginSchema.safeParse({ email, password });
+    if (!parsed.success) {
+      setFieldErrors(extractZodFieldErrors(parsed.error));
+      return;
+    }
     loginMutation.mutate();
   };
 
@@ -76,34 +84,34 @@ function LoginContent() {
               </div>
             )}
 
-            <form onSubmit={handleLogin} className="space-y-2.5">
+            <form onSubmit={handleLogin} noValidate className="space-y-2.5">
               <div className="space-y-1">
-                <Label htmlFor="email" className="text-xs font-semibold text-slate-700">
+                <FieldLabel required htmlFor="email">
                   Email
-                </Label>
+                </FieldLabel>
                 <Input
                   id="email"
                   type="email"
                   placeholder="you@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="h-10"
-                  required
+                  className={`h-10 ${fieldErrorClass(Boolean(fieldErrors.email))}`}
                 />
+                <FieldError message={fieldErrors.email} />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="password" className="text-xs font-semibold text-slate-700">
+                <FieldLabel required htmlFor="password">
                   Password
-                </Label>
+                </FieldLabel>
                 <Input
                   id="password"
                   type="password"
                   placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="h-10"
-                  required
+                  className={`h-10 ${fieldErrorClass(Boolean(fieldErrors.password))}`}
                 />
+                <FieldError message={fieldErrors.password} />
               </div>
               <Button type="submit" className="w-full h-10 transition-colors duration-200" disabled={loginMutation.isPending}>
                 {loginMutation.isPending ? 'Signing In...' : 'Sign In'}

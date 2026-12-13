@@ -109,13 +109,13 @@ export async function listAuditLogs(
   }
 
   if (filters.dateFrom) {
-    clauses.push(`a.created_at >= ?`);
-    params.push(`${filters.dateFrom}T00:00:00`);
+    clauses.push(`SUBSTR(CAST(a.created_at AS TEXT), 1, 10) >= ?`);
+    params.push(filters.dateFrom);
   }
 
   if (filters.dateTo) {
-    clauses.push(`a.created_at <= ?`);
-    params.push(`${filters.dateTo}T23:59:59`);
+    clauses.push(`SUBSTR(CAST(a.created_at AS TEXT), 1, 10) <= ?`);
+    params.push(filters.dateTo);
   }
 
   const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';

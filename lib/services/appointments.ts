@@ -568,11 +568,13 @@ export async function rescheduleTransactionalAppointment(
       Appointment & {
         pet_name: string;
         clinic_name: string;
+        clinic_is_active: number | null;
         slot_duration_minutes: number;
         default_max_per_slot: number;
       }
     >(
-      `SELECT a.*, p.name as pet_name, c.clinic_name, c.slot_duration_minutes, c.default_max_per_slot
+      `SELECT a.*, p.name as pet_name, c.clinic_name, c.is_active as clinic_is_active,
+              c.slot_duration_minutes, c.default_max_per_slot
        FROM appointments a
        JOIN pets p ON p.pet_id = a.pet_id
        JOIN clinics c ON c.clinic_id = a.clinic_id
@@ -582,6 +584,10 @@ export async function rescheduleTransactionalAppointment(
 
     if (!existing) {
       throw new AppointmentConflictError('Appointment not found', 404);
+    }
+
+    if (existing.clinic_is_active === 0) {
+      throw new AppointmentConflictError('Selected clinic is currently inactive', 400);
     }
 
     if (actor.role === 'owner' && Number(existing.owner_id) !== actor.user_id) {

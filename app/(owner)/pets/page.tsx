@@ -111,7 +111,9 @@ export default function MyPetsPage() {
           : undefined,
       };
       if (editingPet) {
-        return (await api.patch(`/pets/${editingPet.pet_id}`, payload)).data;
+        const { current_weight_kg: _ignoredWeight, ...editPayload } = payload;
+        void _ignoredWeight;
+        return (await api.patch(`/pets/${editingPet.pet_id}`, editPayload)).data;
       }
       return (await api.post('/pets', payload)).data;
     },
@@ -393,12 +395,18 @@ export default function MyPetsPage() {
                   type="number"
                   step="0.1"
                   value={formState.current_weight_kg}
+                  disabled={Boolean(editingPet)}
                   onChange={(e) =>
                     setFormState({ ...formState, current_weight_kg: e.target.value })
                   }
                   placeholder="e.g. 28.5"
                   className={fieldErrorClass(Boolean(fieldErrors.current_weight_kg))}
                 />
+                {editingPet && (
+                  <p className="text-[10px] text-slate-500">
+                    Clinical weight updates are recorded by your vet or clinic staff in the Health Ledger.
+                  </p>
+                )}
                 <FieldError message={fieldErrors.current_weight_kg} />
               </div>
             </div>

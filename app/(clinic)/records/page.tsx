@@ -190,9 +190,11 @@ function ClinicalRecordsContent() {
                     </div>
                   </div>
 
-                  <Button size="sm" onClick={() => setModalOpen(true)}>
-                    <Plus className="h-3.5 w-3.5" /> Append Medical Record
-                  </Button>
+                  {isVet && (
+                    <Button size="sm" onClick={() => setModalOpen(true)}>
+                      <Plus className="h-3.5 w-3.5" /> Append Medical Record
+                    </Button>
+                  )}
                 </CardContent>
               </Card>
 

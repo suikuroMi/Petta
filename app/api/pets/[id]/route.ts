@@ -109,6 +109,15 @@ export async function PATCH(
       microchip_id,
     } = parsed.data;
 
+    const existingWeightHistory = await db.get<{ weight_record_id: number }>(
+      'SELECT weight_record_id FROM pet_weight_records WHERE pet_id = ? LIMIT 1',
+      [petId]
+    );
+
+    const nextWeightKg = existingWeightHistory
+      ? existing.current_weight_kg ?? null
+      : current_weight_kg ?? existing.current_weight_kg ?? null;
+
     await db.transaction(async (tx) => {
       await tx.run(
         `UPDATE pets
@@ -121,7 +130,7 @@ export async function PATCH(
           breed,
           sex,
           date_of_birth,
-          current_weight_kg ?? null,
+          nextWeightKg,
           allergies || null,
           petId,
         ]
@@ -152,7 +161,7 @@ export async function PATCH(
           breed,
           sex,
           date_of_birth,
-          current_weight_kg: current_weight_kg ?? null,
+          current_weight_kg: nextWeightKg,
           allergies: allergies || null,
         },
         actor: user,

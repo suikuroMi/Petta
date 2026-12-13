@@ -6,12 +6,14 @@ import { format, startOfMonth } from 'date-fns';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, getApiErrorMessage } from '@/lib/api';
 import { formatDateDisplay, formatTimeDisplay } from '@/lib/format';
+import { appointmentRescheduleSchema, extractZodFieldErrors } from '@/lib/validations';
 import type { Appointment, ClinicSlotAvailability } from '@/types';
 import { AppointmentStatusBadge } from '@/components/status-badge';
 import { AppointmentCalendarView } from '@/components/appointment-calendar-view';
 import { DatePickerTime } from '@/components/date-picker-time';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { FieldError } from '@/components/ui/field-label';
 import {
   Dialog,
   DialogContent,
@@ -46,6 +48,7 @@ export default function MyAppointmentsPage() {
   const [rescheduleDateObj, setRescheduleDateObj] = useState<Date | undefined>(undefined);
   const [rescheduleDateStr, setRescheduleDateStr] = useState('');
   const [rescheduleTime, setRescheduleTime] = useState('');
+  const [rescheduleFieldErrors, setRescheduleFieldErrors] = useState<Record<string, string>>({});
   const [actionError, setActionError] = useState<string | null>(null);
 
   const { data: appointments = [], isLoading } = useQuery<Appointment[]>({
@@ -115,6 +118,7 @@ export default function MyAppointmentsPage() {
 
   const openReschedule = (appt: Appointment) => {
     setActionError(null);
+    setRescheduleFieldErrors({});
     setRescheduleTarget(appt);
     setRescheduleDateObj(undefined);
     setRescheduleDateStr('');
@@ -180,7 +184,7 @@ export default function MyAppointmentsPage() {
       </div>
 
       {/* Filter Tabs (Preserved Across Calendar Month Navigation) */}
-      <div className="flex gap-2 overflow-x-auto pb-1 text-xs border-b border-slate-200">
+      <div className="flex flex-wrap gap-1.5 pb-1 text-xs border-b border-slate-200">
         {(
           [
             { id: 'all', label: 'All Bookings' },
@@ -194,7 +198,7 @@ export default function MyAppointmentsPage() {
             type="button"
             onClick={() => setTab(t.id)}
             className={cn(
-              'px-3.5 py-2 whitespace-nowrap transition-colors cursor-pointer',
+              'px-2.5 sm:px-3.5 py-2 whitespace-nowrap transition-colors cursor-pointer',
               tab === t.id
                 ? 'font-semibold text-emerald-700 border-b-2 border-emerald-600'
                 : 'text-slate-500 hover:text-slate-800'
@@ -347,14 +351,19 @@ export default function MyAppointmentsPage() {
                   setRescheduleDateObj(d);
                   setRescheduleDateStr(d ? format(d, 'yyyy-MM-dd') : '');
                   setRescheduleTime('');
+                  setRescheduleFieldErrors({});
                 }}
                 selectedTime={rescheduleTime}
-                onTimeChange={setRescheduleTime}
+                onTimeChange={(t) => {
+                  setRescheduleTime(t);
+                  setRescheduleFieldErrors((prev) => ({ ...prev, time_slot: '' }));
+                }}
                 slots={slotPayload?.slots || []}
                 isOpenDay={slotPayload?.is_open ?? true}
                 dayOfWeek={slotPayload?.day_of_week}
                 isLoadingSlots={slotsLoading}
               />
+              <FieldError message={rescheduleFieldErrors.schedule_date || rescheduleFieldErrors.time_slot} />
 
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
                 <Button
@@ -367,8 +376,19 @@ export default function MyAppointmentsPage() {
                 </Button>
                 <Button
                   size="sm"
-                  disabled={!rescheduleDateStr || !rescheduleTime || rescheduleMutation.isPending}
-                  onClick={() => rescheduleMutation.mutate()}
+                  disabled={rescheduleMutation.isPending}
+                  onClick={() => {
+                    setRescheduleFieldErrors({});
+                    const parsed = appointmentRescheduleSchema.safeParse({
+                      schedule_date: rescheduleDateStr,
+                      time_slot: rescheduleTime,
+                    });
+                    if (!parsed.success) {
+                      setRescheduleFieldErrors(extractZodFieldErrors(parsed.error));
+                      return;
+                    }
+                    rescheduleMutation.mutate();
+                  }}
                 >
                   {rescheduleMutation.isPending ? 'Updating...' : 'Confirm New Slot'}
                 </Button>

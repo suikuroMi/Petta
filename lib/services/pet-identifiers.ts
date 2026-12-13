@@ -4,7 +4,7 @@ import {
   buildPatientClinicalSnapshot,
   mapIdentifierRowToRecord,
 } from '@/lib/services/temporal-ehr';
-import { addDaysFormatted, formatLocalDate } from '@/lib/slots';
+import { addDaysFormatted } from '@/lib/slots';
 import type {
   PatientClinicalSnapshot,
   PetIdentifierRecord,

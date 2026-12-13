@@ -688,6 +688,14 @@ export async function redactAndDeleteAssistantSession(
     );
 
     await tx.run(
+      `UPDATE ai_chat_flags
+       SET redacted_snippet = '[ERASED BY OWNER]',
+           updated_at = CURRENT_TIMESTAMP
+       WHERE session_id = ? AND owner_user_id = ?`,
+      [params.sessionId, params.actor.user_id]
+    );
+
+    await tx.run(
       `UPDATE assistant_sessions
        SET stage = 'CANCELLED',
            collected_entities_json = '{}',

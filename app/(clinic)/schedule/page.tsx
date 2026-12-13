@@ -3,10 +3,11 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, getApiErrorMessage } from '@/lib/api';
+import { clinicConfigUpdateSchema, extractZodFieldErrors } from '@/lib/validations';
 import type { Schedule } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FieldError, FieldLabel, fieldErrorClass } from '@/components/ui/field-label';
 import {
   Select,
   SelectContent,
@@ -40,6 +41,7 @@ export default function ClinicSchedulePage() {
   const [draftSlotDuration, setDraftSlotDuration] = useState<number | null>(null);
   const [draftConcurrentVets, setDraftConcurrentVets] = useState<number | null>(null);
   const [draftDays, setDraftDays] = useState<Schedule[] | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const maxPerSlot = draftMaxPerSlot ?? data?.clinic.default_max_per_slot ?? 3;
@@ -119,6 +121,35 @@ export default function ClinicSchedulePage() {
           disabled={updateScheduleMutation.isPending}
           onClick={() => {
             setFeedback(null);
+            setFieldErrors({});
+            const parsed = clinicConfigUpdateSchema.safeParse({
+              default_max_per_slot: maxPerSlot,
+              slot_duration_minutes: slotDuration,
+              concurrent_vets: concurrentVets,
+              schedules: days.map((d) => ({
+                day_of_week: d.day_of_week,
+                is_open: d.is_open,
+                open_time: d.open_time,
+                close_time: d.close_time,
+                max_slots_per_hour: d.max_slots_per_hour,
+              })),
+            });
+            if (!parsed.success) {
+              setFieldErrors(extractZodFieldErrors(parsed.error));
+              setFeedback({ type: 'err', text: 'Please fix the highlighted schedule settings before saving.' });
+              return;
+            }
+            const invalidWindow = days.find((d) => d.is_open && d.open_time >= d.close_time);
+            if (invalidWindow) {
+              setFieldErrors({
+                [`day_${invalidWindow.day_of_week}`]: `${invalidWindow.day_of_week}: closing time must be after opening time.`,
+              });
+              setFeedback({
+                type: 'err',
+                text: `${invalidWindow.day_of_week} closing time must be after opening time.`,
+              });
+              return;
+            }
             updateScheduleMutation.mutate();
           }}
         >
@@ -151,34 +182,34 @@ export default function ClinicSchedulePage() {
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
           <div>
-            <Label className="block font-semibold text-slate-700 mb-1 text-xs">
-              Max Patients / Time Slot *
-            </Label>
+            <FieldLabel required className="mb-1">
+              Max Patients / Time Slot
+            </FieldLabel>
             <Input
               type="number"
               min={1}
               max={30}
               value={maxPerSlot}
               onChange={(e) => {
-                const next = Math.max(1, Number(e.target.value) || 1);
-                setDraftMaxPerSlot(next);
+                setDraftMaxPerSlot(Number(e.target.value) || 0);
               }}
-              className="font-semibold"
+              className={`font-semibold ${fieldErrorClass(Boolean(fieldErrors.default_max_per_slot))}`}
             />
+            <FieldError message={fieldErrors.default_max_per_slot} />
             <span className="text-[10px] text-slate-400 mt-1 block">
               Prevents clinic waiting room crowding.
             </span>
           </div>
 
           <div>
-            <Label className="block font-semibold text-slate-700 mb-1 text-xs">
+            <FieldLabel required className="mb-1">
               Slot Duration
-            </Label>
+            </FieldLabel>
             <Select
               value={String(slotDuration)}
               onValueChange={(v) => setDraftSlotDuration(Number(v))}
             >
-              <SelectTrigger className="font-semibold">
+              <SelectTrigger className={`font-semibold ${fieldErrorClass(Boolean(fieldErrors.slot_duration_minutes))}`}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -187,23 +218,25 @@ export default function ClinicSchedulePage() {
                 <SelectItem value="60">60 Minutes</SelectItem>
               </SelectContent>
             </Select>
+            <FieldError message={fieldErrors.slot_duration_minutes} />
             <span className="text-[10px] text-slate-400 mt-1 block">
               Standard consultation buffer.
             </span>
           </div>
 
           <div>
-            <Label className="block font-semibold text-slate-700 mb-1 text-xs">
+            <FieldLabel required className="mb-1">
               Concurrent Vets on Duty
-            </Label>
+            </FieldLabel>
             <Input
               type="number"
               min={1}
               max={20}
               value={concurrentVets}
-              onChange={(e) => setDraftConcurrentVets(Math.max(1, Number(e.target.value) || 1))}
-              className="font-semibold"
+              onChange={(e) => setDraftConcurrentVets(Number(e.target.value) || 0)}
+              className={`font-semibold ${fieldErrorClass(Boolean(fieldErrors.concurrent_vets))}`}
             />
+            <FieldError message={fieldErrors.concurrent_vets} />
             <span className="text-[10px] text-slate-400 mt-1 block">
               Parallel active examination rooms.
             </span>

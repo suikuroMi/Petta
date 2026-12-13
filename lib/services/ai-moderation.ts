@@ -72,6 +72,10 @@ function passesLuhn(digits: string): boolean {
 export function maskSensitiveContent(rawText: string, maxLength = 140): string {
   const masked = rawText
     .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[REDACTED_EMAIL]')
+    .replace(
+      /\b(ssn|social\s+security|tin\s*(?:number|#|:)|sss\s*(?:number|#|:)|philhealth|passport\s*(?:number|#|:)|bank\s*account|routing\s*number|iban|swift)\s*(?:is|:|=|#)?\s*[A-Z0-9-]{6,20}\b/gi,
+      '$1 [REDACTED_ID]'
+    )
     .replace(/\b(?:\d[ -]*?){13,19}\b/g, (match) => {
       const compact = match.replace(/[\s-]+/g, '');
       // Do not redact 15-digit ISO 11784 pet microchips unless they pass credit card Luhn
@@ -81,8 +85,11 @@ export function maskSensitiveContent(rawText: string, maxLength = 140): string {
       return '[REDACTED_NUMBER]';
     })
     .replace(/\b\d{3}-\d{2}-\d{4}\b/g, '[REDACTED_GOV_ID]')
+    .replace(/\b\d{3}-\d{3}-\d{3}\b/g, '[REDACTED_TIN]')
     .replace(/\b(?:password|passcode|pin|cvv|otp)\s*(?:is|:|=)\s*\S+/gi, '[REDACTED_CREDENTIAL]')
-    .replace(/\b(?:\+?63|0)\s*9\d{2}[\s-]?\d{3}[\s-]?\d{4}\b/g, '[REDACTED_PHONE]')
+    .replace(/\+\d{1,3}[\s.-]?(?:\(\d{2,4}\)|\d{2,4})[\s.-]?\d{3,4}[\s.-]?\d{3,4}/g, '[REDACTED_PHONE]')
+    .replace(/\b0\s*9\d{2}[\s-]?\d{3}[\s-]?\d{4}\b/g, '[REDACTED_PHONE]')
+    .replace(/\b\d{10,12}\b/g, '[REDACTED_ACCOUNT]')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -642,13 +649,13 @@ export async function listAiFlagsWithMetrics(
     }
     const placeholders = clinicIds.map(() => '?').join(', ');
     scopeClauses.push(
-      `(f.clinic_id IN (${placeholders}) OR f.pet_id IN (
+      `(f.clinic_id IN (${placeholders}) OR (f.clinic_id IS NULL AND f.pet_id IN (
         SELECT pet_id FROM appointments WHERE clinic_id IN (${placeholders})
         UNION
         SELECT pet_id FROM medical_records WHERE clinic_id IN (${placeholders})
         UNION
         SELECT pet_id FROM pet_weight_records WHERE clinic_id IN (${placeholders})
-      ))`
+      )))`
     );
     scopeParams.push(...clinicIds, ...clinicIds, ...clinicIds, ...clinicIds);
     scopeClauses.push(
@@ -808,11 +815,14 @@ export async function revealFlaggedChatContext(
       );
     }
     const clinicIds = await getAssignedActiveClinicIds(db, actor);
-    const clinicMatch = flag.clinic_id && clinicIds.includes(Number(flag.clinic_id));
-    const petMatch = flag.pet_id ? await userCanAccessPet(db, actor, Number(flag.pet_id)) : false;
-    if (!clinicMatch && !petMatch) {
+    const hasAccess = flag.clinic_id
+      ? clinicIds.includes(Number(flag.clinic_id))
+      : flag.pet_id
+      ? await userCanAccessPet(db, actor, Number(flag.pet_id))
+      : false;
+    if (!hasAccess) {
       throw new AiModerationError(
-        'Access denied: this flagged conversation does not belong to your clinic patients',
+        'Access denied: this flagged conversation does not belong to your assigned clinic',
         403
       );
     }
@@ -920,11 +930,12 @@ export async function reviewAiFlagDecision(
       );
     }
     const clinicIds = await getAssignedActiveClinicIds(db, actor);
-    const clinicMatch = existing.clinic_id && clinicIds.includes(Number(existing.clinic_id));
-    const petMatch = existing.pet_id
+    const hasAccess = existing.clinic_id
+      ? clinicIds.includes(Number(existing.clinic_id))
+      : existing.pet_id
       ? await userCanAccessPet(db, actor, Number(existing.pet_id))
       : false;
-    if (!clinicMatch && !petMatch) {
+    if (!hasAccess) {
       throw new AiModerationError('You can only review flags for your assigned clinic(s)', 403);
     }
   }

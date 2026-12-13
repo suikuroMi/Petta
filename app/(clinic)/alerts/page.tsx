@@ -5,10 +5,20 @@ import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import { api, getApiErrorMessage } from '@/lib/api';
-import type { AiChatFlag, AlertNotification } from '@/types';
+import { aiFlagReviewSchema, extractZodFieldErrors } from '@/lib/validations';
+import type { AiChatFlag, AiFlagCategory, AiFlagSeverity, AlertNotification } from '@/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { FieldError, FieldLabel, fieldErrorClass } from '@/components/ui/field-label';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   Select,
   SelectContent,
@@ -16,8 +26,34 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { AlertTriangle, ArrowRight, Bell, CheckCircle2, ShieldAlert } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  Bell,
+  CheckCircle2,
+  Eye,
+  ShieldAlert,
+  ShieldCheck,
+} from 'lucide-react';
 import { cn } from '@/lib/utils';
+
+interface RevealedContextPayload {
+  flag_id: number;
+  session_id: string | null;
+  category: AiFlagCategory;
+  severity: AiFlagSeverity;
+  audit_logged: true;
+  turns: Array<{
+    log_id: number;
+    is_flagged_turn: boolean;
+    redacted: boolean;
+    user_prompt: string | null;
+    ai_response: string | null;
+    clinical_urgency: string;
+    created_at: string;
+  }>;
+}
 
 const ALERT_CATEGORY_LABELS: Record<string, string> = {
   critical_ai_medical: 'Critical AI Medical',
@@ -43,6 +79,20 @@ export default function ClinicAlertsPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  // Audited context reveal dialog state
+  const [contextTarget, setContextTarget] = useState<AiChatFlag | null>(null);
+  const [revealReason, setRevealReason] = useState('');
+  const [revealError, setRevealError] = useState<string | null>(null);
+  const [revealing, setRevealing] = useState(false);
+  const [revealedContext, setRevealedContext] = useState<RevealedContextPayload | null>(null);
+
+  // Clinic AI flag human review modal state
+  const [reviewTarget, setReviewTarget] = useState<AiChatFlag | null>(null);
+  const [decisionStatus, setDecisionStatus] = useState<'confirmed' | 'dismissed' | 'resolved'>('resolved');
+  const [reviewNotes, setReviewNotes] = useState('');
+  const [reviewFieldErrors, setReviewFieldErrors] = useState<Record<string, string>>({});
+  const [reviewServerError, setReviewServerError] = useState<string | null>(null);
 
   const { data: alerts = [], isLoading } = useQuery<AlertNotification[]>({
     queryKey: ['alerts', statusFilter],
@@ -80,28 +130,79 @@ export default function ClinicAlertsPage() {
     mutationFn: async ({
       flagId,
       decision,
+      notes,
     }: {
       flagId: number;
-      decision: 'confirmed' | 'resolved';
+      decision: 'confirmed' | 'dismissed' | 'resolved';
+      notes?: string;
     }) => {
       return (
         await api.patch(`/ai-flags/${flagId}/review`, {
           decision_status: decision,
-          review_notes: `Reviewed in Clinic AI Alerts Center (${decision})`,
+          review_notes:
+            notes?.trim() || `Reviewed in Clinic AI Alerts Center (${decision})`,
         })
       ).data;
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       setErrorMsg(null);
-      setSuccessMsg('Medical AI flag review recorded.');
+      setReviewServerError(null);
+      setReviewFieldErrors({});
+      setReviewTarget(null);
+      setReviewNotes('');
+      setSuccessMsg(`Medical AI flag #${variables.flagId} marked as ${variables.decision}.`);
       queryClient.invalidateQueries({ queryKey: ['clinic-ai-flags'] });
       queryClient.invalidateQueries({ queryKey: ['alerts'] });
       queryClient.invalidateQueries({ queryKey: ['open-alerts-bell'] });
     },
     onError: (err) => {
-      setErrorMsg(getApiErrorMessage(err, 'Failed to review AI flag'));
+      const msg = getApiErrorMessage(err, 'Failed to review AI flag');
+      setErrorMsg(msg);
+      setReviewServerError(msg);
     },
   });
+
+  const handleRevealContext = async () => {
+    if (!contextTarget) return;
+    setRevealError(null);
+    if (!revealReason.trim()) {
+      setRevealError('Audit justification reason is required to inspect patient chat context.');
+      return;
+    }
+    setRevealing(true);
+    try {
+      const res = await api.get<RevealedContextPayload>(
+        `/ai-flags/${contextTarget.flag_id}/context`,
+        { params: { reason: revealReason.trim() } }
+      );
+      setRevealedContext(res.data);
+      queryClient.invalidateQueries({ queryKey: ['audit-logs'] });
+    } catch (err) {
+      setRevealError(getApiErrorMessage(err, 'Unable to reveal flagged context'));
+    } finally {
+      setRevealing(false);
+    }
+  };
+
+  const handleReviewModalSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewTarget) return;
+    setReviewFieldErrors({});
+    setReviewServerError(null);
+    const parsed = aiFlagReviewSchema.safeParse({
+      decision_status: decisionStatus,
+      review_notes: reviewNotes.trim() || undefined,
+    });
+    if (!parsed.success) {
+      setReviewFieldErrors(extractZodFieldErrors(parsed.error));
+      return;
+    }
+    reviewFlagMutation.mutate({
+      flagId: reviewTarget.flag_id,
+      decision: parsed.data.decision_status,
+      notes: parsed.data.review_notes,
+    });
+  };
 
   const medicalFlags = flagPayload?.flags ?? [];
 
@@ -319,32 +420,234 @@ export default function ClinicAlertsPage() {
                   )}
                 </div>
 
-                {f.review_status === 'pending' && (
-                  <div className="flex items-center gap-2 shrink-0">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        reviewFlagMutation.mutate({ flagId: f.flag_id, decision: 'confirmed' })
-                      }
-                    >
-                      Confirm
-                    </Button>
-                    <Button
-                      size="sm"
-                      onClick={() =>
-                        reviewFlagMutation.mutate({ flagId: f.flag_id, decision: 'resolved' })
-                      }
-                    >
-                      Resolve
-                    </Button>
-                  </div>
-                )}
+                <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setContextTarget(f);
+                      setRevealedContext(null);
+                      setRevealError(null);
+                      setRevealReason('');
+                    }}
+                  >
+                    <Eye className="h-3.5 w-3.5" /> Inspect Context (Audited)
+                  </Button>
+                  {(f.review_status === 'pending' || f.review_status === 'confirmed') && (
+                    <>
+                      {f.review_status === 'pending' && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={reviewFlagMutation.isPending}
+                          onClick={() =>
+                            reviewFlagMutation.mutate({ flagId: f.flag_id, decision: 'confirmed' })
+                          }
+                        >
+                          Confirm
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={reviewFlagMutation.isPending}
+                        onClick={() => {
+                          setReviewTarget(f);
+                          setDecisionStatus('dismissed');
+                          setReviewNotes('');
+                          setReviewFieldErrors({});
+                          setReviewServerError(null);
+                        }}
+                      >
+                        Dismiss
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={reviewFlagMutation.isPending}
+                        onClick={() => {
+                          setReviewTarget(f);
+                          setDecisionStatus('resolved');
+                          setReviewNotes('');
+                          setReviewFieldErrors({});
+                          setReviewServerError(null);
+                        }}
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" /> Resolve
+                      </Button>
+                    </>
+                  )}
+                </div>
               </Card>
             ))}
           </div>
         )}
       </section>
+
+      {/* Audited Context Reveal Modal */}
+      <Dialog
+        open={!!contextTarget}
+        onOpenChange={(o) => {
+          if (!o) {
+            setContextTarget(null);
+            setRevealedContext(null);
+          }
+        }}
+      >
+        <DialogContent className="w-[min(calc(100vw-2rem),38rem)] max-h-[85dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Audited Flagged Context — Flag #{contextTarget?.flag_id}</DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-3 text-xs">
+            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px]">
+              Inspecting medical flag chat context records a permanent{' '}
+              <code>chat_context_access</code> entry in the audit log.
+            </div>
+
+            {revealError && (
+              <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{revealError}</span>
+              </div>
+            )}
+
+            {!revealedContext ? (
+              <div className="space-y-3">
+                <div className="space-y-1">
+                  <FieldLabel required htmlFor="clinic-reveal-reason">
+                    Clinical Review Justification
+                  </FieldLabel>
+                  <Input
+                    id="clinic-reveal-reason"
+                    value={revealReason}
+                    onChange={(e) => setRevealReason(e.target.value)}
+                    placeholder="e.g. Triaging urgent symptom escalation for scheduled clinic patient"
+                    className={fieldErrorClass(Boolean(revealError))}
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setContextTarget(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={revealing}
+                    onClick={handleRevealContext}
+                  >
+                    {revealing ? 'Logging & Loading...' : 'Log Access & Reveal Context'}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200">
+                  Access Logged to Audit Trail
+                </Badge>
+                {revealedContext.turns.map((turn) => (
+                  <div
+                    key={turn.log_id}
+                    className={cn(
+                      'p-3 rounded-lg border space-y-1.5',
+                      turn.is_flagged_turn
+                        ? 'border-red-300 bg-red-50/40'
+                        : 'border-slate-200 bg-slate-50'
+                    )}
+                  >
+                    <div className="flex items-center justify-between text-[10px] font-mono text-slate-500">
+                      <span>
+                        Turn #{turn.log_id} {turn.is_flagged_turn ? '• FLAGGED MESSAGE' : ''}
+                      </span>
+                      <span>{turn.clinical_urgency}</span>
+                    </div>
+                    <p className="text-slate-800">
+                      <strong>Owner:</strong> {turn.user_prompt || '[None]'}
+                    </p>
+                    <p className="text-slate-600">
+                      <strong>AI Reply:</strong> {turn.ai_response || '[None]'}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Clinic Human Review Decision Modal */}
+      <Dialog open={!!reviewTarget} onOpenChange={(o) => !o && setReviewTarget(null)}>
+        <DialogContent className="w-[min(calc(100vw-2rem),30rem)] max-h-[85dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Review Clinical AI Flag #{reviewTarget?.flag_id}</DialogTitle>
+          </DialogHeader>
+
+          {reviewServerError && (
+            <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{reviewServerError}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleReviewModalSubmit} noValidate className="space-y-3.5 text-xs">
+            <div className="space-y-1">
+              <FieldLabel required>Review Decision</FieldLabel>
+              <Select
+                value={decisionStatus}
+                onValueChange={(v) =>
+                  setDecisionStatus(v as 'confirmed' | 'dismissed' | 'resolved')
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="confirmed">Confirmed (Valid Concern)</SelectItem>
+                  <SelectItem value="resolved">Resolved (Clinical Action Taken)</SelectItem>
+                  <SelectItem value="dismissed">Dismissed (False Positive)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1">
+              <FieldLabel
+                required={decisionStatus === 'dismissed' || decisionStatus === 'resolved'}
+                optional={decisionStatus === 'confirmed'}
+                htmlFor="clinic-review-notes"
+              >
+                Clinical Review Notes
+              </FieldLabel>
+              <Textarea
+                id="clinic-review-notes"
+                rows={3}
+                value={reviewNotes}
+                onChange={(e) => setReviewNotes(e.target.value)}
+                placeholder="Document clinic follow-up, call outcome, or false-positive rationale..."
+                className={fieldErrorClass(Boolean(reviewFieldErrors.review_notes))}
+              />
+              <FieldError message={reviewFieldErrors.review_notes} />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setReviewTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" disabled={reviewFlagMutation.isPending}>
+                {reviewFlagMutation.isPending ? 'Saving...' : 'Submit Review'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

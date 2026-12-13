@@ -19,6 +19,20 @@ const optionalPhoneSchema = z
     message: 'Enter a valid phone number (7-21 digits, spaces, +, -, or parentheses)',
   });
 
+const nullableOptionalPhoneSchema = z
+  .union([z.string().trim(), z.null(), z.undefined()])
+  .transform((v) => (v === undefined ? undefined : v === null || v === '' ? null : v))
+  .refine((v) => v === undefined || v === null || PHONE_REGEX.test(v), {
+    message: 'Enter a valid phone number (7-21 digits, spaces, +, -, or parentheses)',
+  });
+
+const nullableOptionalEmailSchema = z
+  .union([z.string().trim(), z.null(), z.undefined()])
+  .transform((v) => (v === undefined ? undefined : v === null || v === '' ? null : v))
+  .refine((v) => v === undefined || v === null || z.string().email().safeParse(v).success, {
+    message: 'Enter a valid email address',
+  });
+
 const optionalEmailSchema = z
   .union([z.string().trim(), z.null(), z.undefined()])
   .transform((v) => (!v || v === '' ? undefined : v))
@@ -257,7 +271,7 @@ export const clinicUpdateSchema = z.object({
     .trim()
     .regex(PHONE_REGEX, 'Valid contact phone number is required')
     .optional(),
-  email: optionalEmailSchema.nullable(),
+  email: nullableOptionalEmailSchema,
   operating_hours: z.string().trim().max(160).optional().nullable(),
   services_offered: z.string().trim().min(3, 'Services offered are required').optional(),
   verified: z.boolean().optional(),
@@ -292,7 +306,7 @@ export const adminCreatePersonnelSchema = z
 export const adminUpdatePersonnelSchema = z.object({
   full_name: z.string().trim().min(2, 'Full name is required').optional(),
   email: z.string().trim().email('Valid email address is required').optional(),
-  phone_number: optionalPhoneSchema.nullable(),
+  phone_number: nullableOptionalPhoneSchema,
   role: z.enum(['vet', 'staff']).optional(),
   license_number: z.string().trim().optional().nullable(),
   specialization: z.string().trim().optional().nullable(),

@@ -150,7 +150,11 @@ export async function GET(request: Request) {
   const maxPerSlot = clinicSched?.max_slots_per_hour || clinicSched?.default_max_per_slot || 3;
   const dailyCapacity = clinicSched?.is_open === 0 ? 0 : maxPerSlot * 8;
   const capacityPct =
-    dailyCapacity > 0 ? Math.min(100, Math.round((activeToday / dailyCapacity) * 100)) : 0;
+    dailyCapacity > 0
+      ? Math.min(100, Math.round((activeToday / dailyCapacity) * 100))
+      : activeToday > 0
+      ? 100
+      : 0;
 
   return NextResponse.json({
     appointments,
@@ -163,6 +167,7 @@ export async function GET(request: Request) {
       pending_triage: pendingTriage,
       capacity_pct: capacityPct,
       max_per_slot: maxPerSlot,
+      is_closed_today: dailyCapacity === 0,
     },
   });
 }

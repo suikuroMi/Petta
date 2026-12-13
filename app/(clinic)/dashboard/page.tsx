@@ -7,6 +7,11 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, getApiErrorMessage } from '@/lib/api';
 import { useAuth } from '@/lib/hooks/use-auth';
 import { formatDateDisplay, formatTimeDisplay } from '@/lib/format';
+import {
+  appointmentBookingSchema,
+  appointmentRescheduleSchema,
+  extractZodFieldErrors,
+} from '@/lib/validations';
 import type {
   AlertNotification,
   Appointment,
@@ -21,7 +26,7 @@ import { AppendRecordModal } from '@/components/append-record-modal';
 import { DatePickerTime } from '@/components/date-picker-time';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FieldError, FieldLabel, fieldErrorClass } from '@/components/ui/field-label';
 import {
   Dialog,
   DialogContent,
@@ -49,6 +54,7 @@ interface ClinicQueuePayload {
     pending_triage: number;
     capacity_pct: number;
     max_per_slot: number;
+    is_closed_today?: boolean;
   };
 }
 
@@ -78,12 +84,14 @@ export default function ClinicDashboard() {
   const [walkinDateStr, setWalkinDateStr] = useState(todayStr);
   const [walkinTime, setWalkinTime] = useState('');
   const [walkinNotes, setWalkinNotes] = useState('');
+  const [walkinErrors, setWalkinErrors] = useState<Record<string, string>>({});
 
   // Reschedule modal state
   const [rescheduleTarget, setRescheduleTarget] = useState<Appointment | null>(null);
   const [rescheduleDateObj, setRescheduleDateObj] = useState<Date | undefined>(undefined);
   const [rescheduleDateStr, setRescheduleDateStr] = useState('');
   const [rescheduleTime, setRescheduleTime] = useState('');
+  const [rescheduleErrors, setRescheduleErrors] = useState<Record<string, string>>({});
 
   const clinicId = user?.clinic_id || 1;
 
@@ -323,10 +331,14 @@ export default function ClinicDashboard() {
         <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
           <p className="text-xs font-semibold uppercase text-slate-400">Daily Capacity</p>
           <p className="text-2xl font-bold text-emerald-600 mt-1">
-            {metrics?.capacity_pct ?? 0}% Quota
+            {metrics?.is_closed_today && (metrics?.total_today ?? 0) > 0
+              ? `Closed (${metrics.total_today} Override)`
+              : `${metrics?.capacity_pct ?? 0}% Quota`}
           </p>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            Max {metrics?.max_per_slot ?? 3} patients / slot cap
+            {metrics?.is_closed_today && (metrics?.total_today ?? 0) > 0
+              ? 'Closed day • override bookings active'
+              : `Max ${metrics?.max_per_slot ?? 3} patients / slot cap`}
           </p>
         </div>
       </section>
@@ -416,6 +428,7 @@ export default function ClinicDashboard() {
             variant="outline"
             onClick={() => {
               setActionError(null);
+              setWalkinErrors({});
               if (!walkinPetId && allPets[0]) setWalkinPetId(String(allPets[0].pet_id));
               setWalkinOpen(true);
             }}
@@ -423,17 +436,19 @@ export default function ClinicDashboard() {
             <CalendarPlus className="h-3.5 w-3.5" /> Walk-In
           </Button>
 
-          <Button
-            size="sm"
-            onClick={() => {
-              setRecordPet(null);
-              setRecordApptId(null);
-              setRecordChiefComplaint(null);
-              setRecordModalOpen(true);
-            }}
-          >
-            <Plus className="h-3.5 w-3.5" /> Append Record
-          </Button>
+          {isVet && (
+            <Button
+              size="sm"
+              onClick={() => {
+                setRecordPet(null);
+                setRecordApptId(null);
+                setRecordChiefComplaint(null);
+                setRecordModalOpen(true);
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" /> Append Record
+            </Button>
+          )}
         </div>
       </div>
 
@@ -710,9 +725,15 @@ export default function ClinicDashboard() {
           <div className="space-y-4 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label className="text-xs font-semibold text-slate-700">Patient *</Label>
-                <Select value={walkinPetId} onValueChange={setWalkinPetId}>
-                  <SelectTrigger>
+                <FieldLabel required>Patient</FieldLabel>
+                <Select
+                  value={walkinPetId}
+                  onValueChange={(v) => {
+                    setWalkinPetId(v);
+                    setWalkinErrors((prev) => ({ ...prev, pet_id: '' }));
+                  }}
+                >
+                  <SelectTrigger className={fieldErrorClass(Boolean(walkinErrors.pet_id))}>
                     <SelectValue placeholder="Choose patient" />
                   </SelectTrigger>
                   <SelectContent>
@@ -723,11 +744,12 @@ export default function ClinicDashboard() {
                     ))}
                   </SelectContent>
                 </Select>
+                <FieldError message={walkinErrors.pet_id} />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs font-semibold text-slate-700">Service *</Label>
+                <FieldLabel required>Service</FieldLabel>
                 <Select value={walkinService} onValueChange={setWalkinService}>
-                  <SelectTrigger>
+                  <SelectTrigger className={fieldErrorClass(Boolean(walkinErrors.service_type))}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -743,16 +765,19 @@ export default function ClinicDashboard() {
                     </SelectItem>
                   </SelectContent>
                 </Select>
+                <FieldError message={walkinErrors.service_type} />
               </div>
             </div>
 
             <div className="space-y-1">
-              <Label className="text-xs font-semibold text-slate-700">Triage Notes</Label>
+              <FieldLabel optional>Triage Notes</FieldLabel>
               <Input
                 value={walkinNotes}
                 onChange={(e) => setWalkinNotes(e.target.value)}
                 placeholder="Reason for walk-in visit..."
+                className={fieldErrorClass(Boolean(walkinErrors.chief_complaint))}
               />
+              <FieldError message={walkinErrors.chief_complaint} />
             </div>
 
             <DatePickerTime
@@ -762,14 +787,19 @@ export default function ClinicDashboard() {
                 setWalkinDateObj(d);
                 setWalkinDateStr(d ? format(d, 'yyyy-MM-dd') : '');
                 setWalkinTime('');
+                setWalkinErrors((prev) => ({ ...prev, schedule_date: '', time_slot: '' }));
               }}
               selectedTime={walkinTime}
-              onTimeChange={setWalkinTime}
+              onTimeChange={(t) => {
+                setWalkinTime(t);
+                setWalkinErrors((prev) => ({ ...prev, time_slot: '' }));
+              }}
               slots={walkinSlots?.slots || []}
               isOpenDay={walkinSlots?.is_open ?? true}
               dayOfWeek={walkinSlots?.day_of_week}
               isLoadingSlots={walkinSlotsLoading}
             />
+            <FieldError message={walkinErrors.schedule_date || walkinErrors.time_slot} />
 
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
               <Button type="button" variant="outline" size="sm" onClick={() => setWalkinOpen(false)}>
@@ -777,8 +807,23 @@ export default function ClinicDashboard() {
               </Button>
               <Button
                 size="sm"
-                disabled={!walkinPetId || !walkinDateStr || !walkinTime || walkinMutation.isPending}
-                onClick={() => walkinMutation.mutate()}
+                disabled={walkinMutation.isPending}
+                onClick={() => {
+                  setWalkinErrors({});
+                  const parsed = appointmentBookingSchema.safeParse({
+                    pet_id: Number(walkinPetId) || 0,
+                    clinic_id: clinicId,
+                    service_type: walkinService,
+                    schedule_date: walkinDateStr,
+                    time_slot: walkinTime,
+                    chief_complaint: walkinNotes || undefined,
+                  });
+                  if (!parsed.success) {
+                    setWalkinErrors(extractZodFieldErrors(parsed.error));
+                    return;
+                  }
+                  walkinMutation.mutate();
+                }}
               >
                 {walkinMutation.isPending ? 'Booking...' : 'Confirm Walk-In Slot'}
               </Button>
@@ -807,14 +852,19 @@ export default function ClinicDashboard() {
                   setRescheduleDateObj(d);
                   setRescheduleDateStr(d ? format(d, 'yyyy-MM-dd') : '');
                   setRescheduleTime('');
+                  setRescheduleErrors({});
                 }}
                 selectedTime={rescheduleTime}
-                onTimeChange={setRescheduleTime}
+                onTimeChange={(t) => {
+                  setRescheduleTime(t);
+                  setRescheduleErrors({});
+                }}
                 slots={rescheduleSlots?.slots || []}
                 isOpenDay={rescheduleSlots?.is_open ?? true}
                 dayOfWeek={rescheduleSlots?.day_of_week}
                 isLoadingSlots={rescheduleSlotsLoading}
               />
+              <FieldError message={rescheduleErrors.schedule_date || rescheduleErrors.time_slot} />
 
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
                 <Button
@@ -827,8 +877,19 @@ export default function ClinicDashboard() {
                 </Button>
                 <Button
                   size="sm"
-                  disabled={!rescheduleDateStr || !rescheduleTime || rescheduleMutation.isPending}
-                  onClick={() => rescheduleMutation.mutate()}
+                  disabled={rescheduleMutation.isPending}
+                  onClick={() => {
+                    setRescheduleErrors({});
+                    const parsed = appointmentRescheduleSchema.safeParse({
+                      schedule_date: rescheduleDateStr,
+                      time_slot: rescheduleTime,
+                    });
+                    if (!parsed.success) {
+                      setRescheduleErrors(extractZodFieldErrors(parsed.error));
+                      return;
+                    }
+                    rescheduleMutation.mutate();
+                  }}
                 >
                   {rescheduleMutation.isPending ? 'Updating...' : 'Save New Time Slot'}
                 </Button>

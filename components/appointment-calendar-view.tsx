@@ -220,7 +220,32 @@ export function AppointmentCalendarView({
                   )}
                 </div>
 
-                <div className="space-y-0.5 w-full mt-1">
+                {dayAppts.length > 0 && (
+                  <div className="flex sm:hidden flex-wrap items-center gap-1 mt-1" aria-label={`${dayAppts.length} appointments`}>
+                    {dayAppts.slice(0, 4).map((a) => (
+                      <span
+                        key={a.appt_id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedDateStr(iso);
+                          setDetailAppt(a);
+                        }}
+                        title={`${a.time_slot} ${a.pet_name ?? ''}`}
+                        className={cn(
+                          'h-2 w-2 rounded-full shrink-0',
+                          STATUS_DOT_COLOR[a.status]
+                        )}
+                      />
+                    ))}
+                    {dayAppts.length > 4 && (
+                      <span className="text-[9px] font-bold text-emerald-700">
+                        +{dayAppts.length - 4}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="hidden sm:block space-y-0.5 w-full mt-1">
                   {dayAppts.slice(0, 2).map((a) => (
                     <div
                       key={a.appt_id}

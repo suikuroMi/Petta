@@ -124,7 +124,7 @@ export function PortalNavbar({ portalTag, navItems }: PortalNavbarProps) {
           </Link>
 
           {portalTag && (
-            <span className="inline-block text-xs bg-slate-100 border border-slate-200 text-slate-700 font-bold px-2 py-0.5 rounded uppercase tracking-wider shrink-0">
+            <span className="hidden min-[360px]:inline-block text-xs bg-slate-100 border border-slate-200 text-slate-700 font-bold px-2 py-0.5 rounded uppercase tracking-wider shrink-0">
               {portalTag}
             </span>
           )}
